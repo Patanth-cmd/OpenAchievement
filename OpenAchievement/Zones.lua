@@ -147,17 +147,27 @@ local function ZoneDefs(kind)
 end
 
 -- How many zones are finished (earned, or finished now and about to be).
+-- While some zone is still unknown (Questie or Legacy Forever loading) a count short of the
+-- goal could be too low, so it's reported as unknown instead: otherwise CheckAll would mark
+-- the achievement as seen unfinished, and zones finished long ago would then unlock as news
+-- (toast, guild chat, feed) once the data arrives. Enough known zones to reach the goal is
+-- safe to report either way.
 local function CountZones(def)
     local key = KEY[def.kind]
-    local mine, n = MyRecs(), 0
+    local mine, n, unknown = MyRecs(), 0, false
     for _, d in ipairs(ZoneDefs(ZONE_KIND[key])) do
         if OA.IsEarnedRec(mine[d.id]) then
             n = n + 1
         else
-            local z = OA.ZoneProgress(d.map, key)
-            if z and z.done >= z.total then n = n + 1 end
+            local z, none = OA.ZoneProgress(d.map, key)
+            if z then
+                if z.done >= z.total then n = n + 1 end
+            elseif not none then
+                unknown = true
+            end
         end
     end
+    if unknown and n < def.target then return nil end
     return n, def.target
 end
 P.zonecount, P.explorecount = CountZones, CountZones

@@ -342,6 +342,7 @@ function OA.InitLegacy(tries)
     added = true
     local _, before = OA.MemberStats(OA.Me())
     OA.AddAchievements(BuildDefs(found))
+    OA.legacyLoaded = true -- from now on only real Legacy ids are accepted from guildmates
     OA.CheckAll(true) -- progress made before now unlocks quietly
     OA.RebaseDates()
     local _, after = OA.MemberStats(OA.Me())

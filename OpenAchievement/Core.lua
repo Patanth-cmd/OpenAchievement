@@ -44,9 +44,14 @@ function OA.AddAchievements(defs)
     OA.FireUpdate()
 end
 
--- Dungeon ids are only known once the game's Legacy data loads; keep records for them anyway.
-local function KnownId(id)
-    return OA.byId[id] ~= nil or (type(id) == "string" and (id:match("^dng%w+$") or id:match("^lgc%d+$")) ~= nil)
+-- Legacy achievement ids (Legacy.lua: "dng"/"dngall"/"lgc" + a number) only exist once the
+-- game's Legacy data has loaded, so until then records shaped like one are kept on trust.
+-- Guildmates' messages can't be trusted to stay small: once Legacy has loaded only real ids
+-- are kept, and before that at most MAX_UNCONFIRMED unknown ids per member.
+local MAX_UNCONFIRMED = 200
+local function LegacyShaped(id)
+    return type(id) == "string" and #id <= 24
+        and (id:match("^dng%d+$") or id:match("^dngall%d+$") or id:match("^lgc%d+$")) ~= nil
 end
 
 -------------------------------------------------------------------------------
@@ -292,7 +297,9 @@ OA.recVersion = 0
 -- messages arrive in, so: a more trusted time replaces a less trusted one, and between two
 -- equally trusted times the earliest wins (it's the same event). Returns changed, newlyEarned.
 function OA.MergeRecord(name, id, t, old, dated)
-    if not name or not t or not KnownId(id) then return false end
+    if not name or not t then return false end
+    local known = OA.byId[id] ~= nil
+    if not known and (OA.legacyLoaded or not LegacyShaped(id)) then return false end
     local gd = OA.GuildData()
     if not gd then return false end
     local m = gd.members[name]
@@ -301,6 +308,13 @@ function OA.MergeRecord(name, id, t, old, dated)
         gd.members[name] = m
     end
     local rec = m[id]
+    if not known and not rec then
+        local n = 0
+        for k in pairs(m) do
+            if not OA.byId[k] then n = n + 1 end
+        end
+        if n >= MAX_UNCONFIRMED then return false end
+    end
     local was = rec ~= nil
     local take
     if not rec then

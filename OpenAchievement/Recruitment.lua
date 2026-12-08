@@ -22,6 +22,31 @@ local function IsActive(e)
     return e and e.t and not (e.x and e.x >= e.t)
 end
 
+-- Recruit achievements must be earned by actually recruiting, so what a member (not an
+-- officer) may log is limited. Officers can log or remove anyone, including past members.
+--   * the recruit must be in the guild right now (no made-up names);
+--   * only for themselves, and never themselves as the recruit;
+--   * not over someone else's entry, and not bringing back one an officer removed.
+-- Returns nil when allowed, or why not.
+local function MemberMayLog(name, by, cur)
+    if not OA.roster[name] then return "isn't in the guild roster" end
+    if name == by then return "can't be your own recruit" end
+    if cur and cur.by ~= by then return "is already logged for someone else" end
+    if cur and cur.x then return "was removed from the log by an officer" end
+end
+
+-- Times from guildmates must be real: from 2005 on, and not in the future (a far-future
+-- "updated" time would make an entry impossible for officers to change or remove).
+local MIN_TIME, SLACK = 1100000000, 300
+local function SaneTime(v, now)
+    return v == nil or (v >= MIN_TIME and v <= now + SLACK and v == math.floor(v))
+end
+
+-- Names travel inside ","- and ";"-separated messages.
+local function SaneName(s)
+    return type(s) == "string" and s ~= "" and #s <= 48 and not s:find("[,;|]")
+end
+
 function OA.MergeRecruit(name, e)
     local R = Recruits()
     if not R or not name or not e.u then return false end
@@ -73,20 +98,38 @@ function OA.SendRecruits(full)
     SendEntries(list)
 end
 
-function OA.ReceiveRecruits(sender, parts, retried)
+-- stage: nil on arrival, "wait" after waiting for the roster at login, "again" for entries
+-- looked at once more because their recruit wasn't in my roster yet.
+function OA.ReceiveRecruits(sender, parts, stage)
     -- Who's an officer comes from the roster; right after login it may not be in yet.
-    if not OA.rosterLoaded and not retried then
-        C_Timer.After(5, function() OA.ReceiveRecruits(sender, parts, true) end)
+    if not OA.rosterLoaded and not stage then
+        C_Timer.After(5, function() OA.ReceiveRecruits(sender, parts, "wait") end)
         return
     end
     local officer = OA.IsOfficer(sender)
-    local changed = false
+    local now = GetServerTime()
+    local R = Recruits() or {}
+    local changed, later = false, nil
     for i = 2, #parts do
         local name, e = Decode(parts[i])
-        -- Members may only speak for their own recruits.
-        if name and e.t and e.u and (officer or e.by == sender) then
-            if OA.MergeRecruit(name, e) then changed = true end
+        if name and e.t and e.u and SaneName(name) and SaneName(e.by)
+            and SaneTime(e.t, now) and SaneTime(e.u, now) and SaneTime(e.x, now) then
+            local ok = officer
+            if not ok and e.by == sender then
+                local why = MemberMayLog(name, sender, R[name])
+                -- Someone who has just joined may not be in my roster yet: look once more later.
+                if why and not OA.roster[name] and stage ~= "again" then
+                    later = later or { parts[1] }
+                    later[#later + 1] = parts[i]
+                end
+                ok = not why
+            end
+            if ok and OA.MergeRecruit(name, e) then changed = true end
         end
+    end
+    if later then
+        OA.RequestRoster()
+        C_Timer.After(30, function() OA.ReceiveRecruits(sender, later, "again") end)
     end
     if changed and OA.QueueCheck then OA.QueueCheck() end
 end
@@ -147,18 +190,23 @@ function OA.LogRecruitFromText(text)
     local a, b = ParseNames(text)
     if not a then OA.Print("Usage: /oa recruit <name>[, recruiter]") return end
     local me = OA.Me()
-    local recruit = OA.ResolveMember(a) or OA.FullName(a)
-    local recruiter = (b ~= "" and (OA.ResolveMember(b) or OA.FullName(b))) or me
+    local recruit = a ~= "" and (OA.ResolveMember(a) or OA.FullName(a)) or nil
+    local recruiter = (b and b ~= "" and (OA.ResolveMember(b) or OA.FullName(b))) or me
+    if not SaneName(recruit) or not SaneName(recruiter) then
+        OA.Print("Usage: /oa recruit <name>[, recruiter]")
+        return
+    end
     local officer = OA.IAmOfficer()
     if recruiter ~= me and not officer then
         OA.Print("Only officers can log recruits for someone else.")
         return
     end
-    local cur = (Recruits() or {})[recruit]
-    if IsActive(cur) and cur.by ~= recruiter and not officer then
-        OA.Print(("%s is already logged as recruited by %s. Ask an officer to change it."):format(
-            OA.ShortName(recruit), OA.ShortName(cur.by or "?")))
-        return
+    if not officer then
+        local why = MemberMayLog(recruit, recruiter, (Recruits() or {})[recruit])
+        if why then
+            OA.Print(("%s %s. Ask an officer if this is wrong."):format(OA.ShortName(recruit), why))
+            return
+        end
     end
     OA.LogRecruit(recruit, recruiter)
 end
