@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.2 (unreleased)
+- 46 new achievements: a Feats page (travel, combat, trade, secret mishaps, low-death
+  survival runs, and Grand Feats made of other achievements), raid attunements, a Feast of
+  Winter Veil holiday page, and one secret guild-chat rallying cry.
+- `/oa quests` lists the attunement and holiday quest ids with their names, to check them.
 - Version check: you're told once when a guildmate has a newer OpenAchievement, and the addon
   remembers which guildmates have it.
 - Achievement rows: the progress bar no longer covers the description.

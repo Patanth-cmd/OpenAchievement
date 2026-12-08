@@ -35,7 +35,7 @@ end
 local ACCENT_HEX = Hex(A.r, A.g, A.b)
 local MUTED_HEX = "|cff5f5f6b"
 
-local FRAME_W, FRAME_H = 760, 640
+local FRAME_W, FRAME_H = 760, 690
 local NAV_W, NAV_ITEM_H = 170, 24
 -- Legacy (the game's own account-wide challenges) is shown in blue, our achievements in gold.
 local LB = { r = 0.38, g = 0.66, b = 1.00 }
@@ -181,6 +181,8 @@ for _, c in ipairs(OA.CONFIG.legacyCategories or {}) do
     end
 end
 local CATS, CAT_DEFS, MAX_POINTS, builtFor = {}, {}, 0, nil
+local CAT_ORDER = { "Leveling", "Loyalty", "Wealth", "Quests", "Adventure", "Raids", "PvP", "Reputation",
+    "Collections", "Exploration", "Feats", "Holidays" }
 local function BuildCats()
     if builtFor == OA.achVersion and #CATS > 0 then return end
     builtFor = OA.achVersion
@@ -194,6 +196,15 @@ local function BuildCats()
         table.insert(CAT_DEFS[def.category], def)
         MAX_POINTS = MAX_POINTS + def.points
     end
+    -- Known categories in a fixed order; any others keep the order they first appear in.
+    local rank = {}
+    for i, c in ipairs(CAT_ORDER) do rank[c] = i end
+    local seen = {}
+    for i, c in ipairs(CATS) do seen[c] = i end
+    table.sort(CATS, function(a, b)
+        local x, y = rank[a] or (100 + seen[a]), rank[b] or (100 + seen[b])
+        return x < y
+    end)
     for _, cat in ipairs(LEGACY_CATS) do
         CATS[#CATS + 1] = cat
         CAT_DEFS[cat] = CAT_DEFS[cat] or {}
@@ -211,6 +222,8 @@ local CAT_ICONS = {
     ["Exploration"] = "INV_Misc_Spyglass_03",
     ["Dungeons"] = "INV_Misc_Bone_HumanSkull_01",
     ["Professions"] = "Trade_Tailoring",
+    ["Feats"] = "INV_Misc_Gem_Diamond_02",
+    ["Holidays"] = "INV_Holiday_Christmas_Present_01",
 }
 local function CatIcon(cat)
     if CAT_ICONS[cat] then return "Interface\\Icons\\" .. CAT_ICONS[cat] end

@@ -317,6 +317,40 @@ check("H;new;v=... is still read as a restore request", True)
 users = lua(r'''function(OA) local u = OA.AddonUsers()["Al Jones"]; return u and u.v or "none" end''')(OA)
 check(f"guildmate's version is remembered ({users})", users == "0.1.2")
 
+# ---------------------------------------------------------------- new kinds
+prog = lua(r'''function(OA, id)
+  local cur, goal = OA.Progress(OA.byId[id])
+  return tostring(cur) .. "/" .. tostring(goal)
+end''')
+lua(r'''function(OA)
+  DEATHS, LEVEL, DONE = 3, 20, {}
+  OA.Stat = function(s) if s == 60 then return DEATHS end return 0 end
+  UnitLevel = function() return LEVEL end
+  UnitFactionGroup = function() return "Horde" end
+  C_QuestLog = C_QuestLog or {}
+  C_QuestLog.IsQuestFlaggedCompleted = function(id) return DONE[id] == true end
+  GetStatistic = GetStatistic or function() return "0" end
+end''')(OA)
+check(f"survival: level 20 with 3 deaths ({prog(OA, 'surv20')})", prog(OA, "surv20") == "20/20")
+lua("function() DEATHS = 6 end")()
+check(f"survival: too many deaths shows no progress ({prog(OA, 'surv20')})", prog(OA, "surv20") == "nil/nil")
+check(f"attunement: not done ({prog(OA, 'att_ony')})", prog(OA, "att_ony") == "0/1")
+lua("function() DONE[6502] = true end")()
+check(f"attunement: the other faction's quest doesn't count ({prog(OA, 'att_ony')})", prog(OA, "att_ony") == "0/1")
+lua("function() DONE[6602] = true end")()
+check(f"attunement: my faction's quest counts ({prog(OA, 'att_ony')})", prog(OA, "att_ony") == "1/1")
+lua(r'''function(OA)
+  local m = GD.members[OA.Me()] or {}
+  GD.members[OA.Me()] = m
+  m.cook300 = { t = 1765000000 }; m.fish300 = { t = 1765000000 }; m.aid300 = nil
+end''')(OA)
+check(f"meta: 2 of 3 ({prog(OA, 'meta_trades')})", prog(OA, "meta_trades") == "2/3")
+lua("function(OA) for i = 1, 25 do OA.CountSpell(21343) end OA.CountSpell(12345) end")(OA)
+check(f"snowball counter ({prog(OA, 'wv_snowball')})", prog(OA, "wv_snowball") == "25/25")
+check("rally phrase matches 'For the guild!'", lua(r'''function(OA)
+  local got; local real = OA.Award; OA.Award = function(id) got = id end
+  OA.CheckChat("  For the guild!! "); OA.Award = real; return got end''')(OA) == "rally")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)

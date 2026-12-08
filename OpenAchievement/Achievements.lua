@@ -188,7 +188,66 @@ OA.ACHIEVEMENTS = {
     { id = "pet25",    category = "Collections", group = "Pets",   name = "Royal Menagerie",        desc = "Collect 25 pets.",    points = 10, icon = "INV_Box_Birdcage_01",         kind = "pets",   target = 25 },
     { id = "pet50",    category = "Collections", group = "Pets",   name = "Keeper of Small Things", desc = "Collect 50 pets.",    points = 15, icon = "Ability_Hunter_BeastCall",    kind = "pets",   target = 50 },
     { id = "pet100",   category = "Collections", group = "Pets",   name = "The Grand Zoo",      desc = "Collect 100 pets.",   points = 50, icon = "Ability_Hunter_BeastMastery", kind = "pets",   target = 100 },
+
+    -- Raid attunements: the quests that open the way (the game remembers every quest done,
+    -- so earlier attunements count). Ids for both factions where they differ.
+    { id = "att_ony",  category = "Raids", group = "Attunements", name = "Drakefire Bearer",  desc = "Complete the attunement to Onyxia's Lair.",  points = 10, icon = "INV_Jewelry_Talisman_11", kind = "quest", quests = { Alliance = { 6502 }, Horde = { 6602 } } },
+    { id = "att_mc",   category = "Raids", group = "Attunements", name = "Attuned to the Core", desc = "Complete the attunement to Molten Core.", points = 10, icon = "Spell_Fire_LavaSpawn",    kind = "quest", quests = { 7848 } },
+    { id = "att_bwl",  category = "Raids", group = "Attunements", name = "Blackhand's Command", desc = "Complete the attunement to Blackwing Lair.", points = 10, icon = "INV_Misc_Head_Dragon_Black", kind = "quest", quests = { 7761 } },
+    { id = "att_ubrs", category = "Raids", group = "Attunements", name = "Seal of Ascension",   desc = "Forge the Seal of Ascension (Upper Blackrock Spire).", points = 10, icon = "INV_Jewelry_Ring_01", kind = "quest", quests = { 4743 } },
+    { id = "att_naxx", category = "Raids", group = "Attunements", name = "The Dread Citadel",  desc = "Complete the attunement to Naxxramas.",     points = 15, icon = "Spell_Shadow_RaiseDead",  kind = "quest", quests = { 9121, 9122, 9123 } },
+
+    -- Loyalty: a secret, harmless rallying cry in guild chat.
+    { id = "rally",    category = "Loyalty", name = "Rallying Cry", desc = "Said \"For the guild!\" in guild chat.", points = 5, icon = "Ability_Warrior_BattleShout", kind = "chat", phrase = "for the guild", secret = true },
+
+    -- Feats & oddities: the game's own statistics, so everything before installing counts.
+    { id = "fly10",     category = "Feats", group = "Travel", name = "Frequent Flyer",     desc = "Take 10 flight paths.",        points = 5,  icon = "INV_Misc_Map_01",        kind = "stat", stat = 349, target = 10 },
+    { id = "fly100",    category = "Feats", group = "Travel", name = "Sky Courier",        desc = "Take 100 flight paths.",       points = 10, icon = "INV_Misc_Map02",         kind = "stat", stat = 349, target = 100 },
+    { id = "fly500",    category = "Feats", group = "Travel", name = "Lord of the Skies",  desc = "Take 500 flight paths.",       points = 20, icon = "INV_Misc_Spyglass_03",   kind = "stat", stat = 349, target = 500 },
+    { id = "hearth50",  category = "Feats", group = "Travel", name = "There and Back",     desc = "Use your hearthstone 50 times.",   points = 5,  icon = "INV_Misc_Rune_01",   kind = "stat", stat = 353, target = 50 },
+    { id = "hearth250", category = "Feats", group = "Travel", name = "Home Is Where the Hearth Is", desc = "Use your hearthstone 250 times.", points = 10, icon = "INV_Misc_Rune_01", kind = "stat", stat = 353, target = 250 },
+    { id = "summon10",  category = "Feats", group = "Travel", name = "Answering the Call", desc = "Accept 10 summons.",          points = 5,  icon = "Spell_Shadow_Twilight",  kind = "stat", stat = 2277, target = 10 },
+    { id = "kill1k",    category = "Feats", group = "Combat", name = "Pest Control",       desc = "Kill 1,000 creatures.",        points = 5,  icon = "INV_Sword_04",           kind = "stat", stat = 107, target = 1000 },
+    { id = "kill10k",   category = "Feats", group = "Combat", name = "Exterminator",       desc = "Kill 10,000 creatures.",       points = 15, icon = "INV_Sword_27",           kind = "stat", stat = 107, target = 10000 },
+    { id = "kill50k",   category = "Feats", group = "Combat", name = "Bane of Beasts",     desc = "Kill 50,000 creatures.",       points = 30, icon = "INV_Sword_39",           kind = "stat", stat = 107, target = 50000 },
+    { id = "auction10", category = "Feats", group = "Trade",  name = "Open for Business",  desc = "Post 10 auctions.",            points = 5,  icon = "INV_Scroll_03",          kind = "stat", stat = 329, target = 10 },
+    { id = "auction500",category = "Feats", group = "Trade",  name = "Auction House Regular", desc = "Post 500 auctions.",        points = 15, icon = "INV_Scroll_05",          kind = "stat", stat = 329, target = 500 },
+    { id = "respec5",   category = "Feats", group = "Trade",  name = "Second Thoughts",    desc = "Reset your talents 5 times.",  points = 5,  icon = "INV_Misc_Book_09",       kind = "stat", stat = 1149, target = 5 },
+
+    -- Mishaps (secret: shown as ??? until they happen).
+    { id = "fall10",    category = "Feats", group = "Mishaps", name = "Gravity Always Wins", desc = "Die from falling 10 times.",          points = 5, icon = "Spell_Magic_FeatherFall",     kind = "stat", stat = 114, target = 10, secret = true },
+    { id = "hogger",    category = "Feats", group = "Mishaps", name = "Hogger's Revenge",    desc = "Be killed by Hogger.",                points = 5, icon = "Ability_Rogue_FeignDeath",    kind = "stat", stat = 594, target = 1, secret = true },
+    { id = "dngdeath50",category = "Feats", group = "Mishaps", name = "Floor Inspector",     desc = "Die 50 times in dungeons and raids.", points = 5, icon = "INV_Misc_Bone_HumanSkull_01", kind = "stat", stat = 321, target = 50, secret = true },
+    { id = "pvpdeath100",category = "Feats", group = "Mishaps", name = "Honorable Casualty", desc = "Be killed by other players 100 times.", points = 5, icon = "Ability_Rogue_Ambush",       kind = "stat", stat = 1501, target = 100, secret = true },
+    { id = "death250",  category = "Feats", group = "Mishaps", name = "On First-Name Terms with the Spirit Healer", desc = "Die 250 times.", points = 5, icon = "Spell_Holy_Resurrection", kind = "stat", stat = 60, target = 250, secret = true },
+
+    -- Survival: reach a level with few deaths (the game counts every death).
+    { id = "surv20",    category = "Feats", group = "Survival", name = "Careful Climber", desc = "Reach level 20 having died no more than 5 times.",  points = 10, icon = "Spell_Holy_PowerWordShield",     kind = "survival", target = 20, maxDeaths = 5 },
+    { id = "surv40",    category = "Feats", group = "Survival", name = "Steady Hand",     desc = "Reach level 40 having died no more than 20 times.", points = 15, icon = "Spell_Holy_SealOfProtection",    kind = "survival", target = 40, maxDeaths = 20 },
+    { id = "surv60",    category = "Feats", group = "Survival", name = "Untouchable",     desc = "Reach level 60 having died no more than 50 times.", points = 25, icon = "Spell_Holy_DivineIntervention",  kind = "survival", target = 60, maxDeaths = 50 },
+
+    -- Grand feats: made of other achievements (checked after them).
+    { id = "meta_trades", category = "Feats", group = "Grand Feats", name = "Jack of All Trades", desc = "Reach 300 in Cooking, Fishing and First Aid.", points = 20, icon = "INV_Misc_Gem_Diamond_02", kind = "meta", ids = { "cook300", "fish300", "aid300" } },
+    { id = "meta_raider", category = "Feats", group = "Grand Feats", name = "Scourge of Dragons", desc = "Defeat Onyxia, Ragnaros and Nefarian.",        points = 30, icon = "INV_Misc_Head_Dragon_01", kind = "meta", ids = { "onyxia", "ragnaros", "nefarian" } },
+    { id = "meta_realm",  category = "Feats", group = "Grand Feats", name = "The Realm's Own",    desc = "Reach level 60, become Loremaster and World Explorer of Azeroth, and be Exalted with 10 factions.", points = 50, icon = "INV_Crown_01", kind = "meta", ids = { "lvl60", "lore_all", "explore_all", "repex10" } },
+
+    -- Holidays: Feast of Winter Veil (mid-December to early January). Quest ids per faction.
+    { id = "wv_greatfather", category = "Holidays", group = "Feast of Winter Veil", name = "Greatfather Winter's Helper", desc = "Help Greatfather Winter during the Feast of Winter Veil.", points = 5, icon = "INV_Holiday_Christmas_Present_01", kind = "quest", quests = { Alliance = { 7022 }, Horde = { 7021 } } },
+    { id = "wv_treats",      category = "Holidays", group = "Feast of Winter Veil", name = "Treats for Greatfather Winter", desc = "Bring Greatfather Winter his treats.", points = 5, icon = "INV_Misc_Food_15", kind = "quest", quests = { Alliance = { 7025 }, Horde = { 7024 } } },
+    { id = "wv_metzen",      category = "Holidays", group = "Feast of Winter Veil", name = "Saviour of Metzen",  desc = "Free Metzen the Reindeer.",          points = 10, icon = "Ability_Mount_WhiteTiger", kind = "quest", quests = { Alliance = { 8762 }, Horde = { 8746 } } },
+    { id = "wv_grinch",      category = "Holidays", group = "Feast of Winter Veil", name = "You're a Mean One...", desc = "Get the stolen treats back for Smokywood Pastures.", points = 10, icon = "INV_Misc_Bag_10", kind = "quest", quests = { Alliance = { 7043 }, Horde = { 6983 } } },
+    { id = "wv_snowball",    category = "Holidays", group = "Feast of Winter Veil", name = "Snowball Fight!",    desc = "Throw 25 snowballs.",                points = 5,  icon = "INV_Ammo_Snowball", kind = "counter", counter = "snowball", target = 25 },
+    { id = "wv_merry",       category = "Holidays", group = "Feast of Winter Veil", name = "Merrymaker",         desc = "Complete every Feast of Winter Veil achievement.", points = 20, icon = "INV_Holiday_Christmas_Present_01", kind = "meta", ids = { "wv_greatfather", "wv_treats", "wv_metzen", "wv_grinch", "wv_snowball" } },
 }
+
+-- Spells this character casts that count towards "counter" achievements: [spellID] = counter.
+OA.SPELL_COUNTERS = {
+    [21343] = "snowball",   -- Snowball (thrown)
+}
+
+-- Quest ids above that come from memory of the classic game rather than from WoW: Forever
+-- itself; /oa debug looks their names up in Questie so they can be checked.
+OA.CHECK_QUESTS = { 6502, 6602, 7848, 7761, 4743, 9121, 9122, 9123, 7022, 7021, 7025, 7024, 8762, 8746, 7043, 6983 }
 
 -------------------------------------------------------------------------------
 -- Zone quests: finish every quest in a zone. Which quests a zone has (for your faction,

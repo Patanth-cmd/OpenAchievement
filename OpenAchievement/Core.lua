@@ -1081,6 +1081,7 @@ function OA.MoneyStat(id)
 end
 
 local STAT_MOUNTS, STAT_PETS, STAT_MOST_GOLD = 339, 338, 334
+local STAT_DEATHS = 60
 
 -- Mounts and pets: WoW: Forever counts them in its statistics ("Mounts owned", "Vanity pets
 -- owned"). Other clients: the old companion list.
@@ -1215,7 +1216,60 @@ local progress = {
     pets       = function(def) return OA.PetCount(), def.target end,
     recruits   = function(def) return OA.RecruitCount and OA.RecruitCount(OA.Me()) or 0, def.target end,
     legacy     = function(def) if OA.LegacyProgress then return OA.LegacyProgress(def) end end,
+
+    -- Reach level <target> having died at most <maxDeaths> times (the game's deaths
+    -- statistic). Once that's no longer possible it stops showing progress.
+    survival   = function(def)
+        if not GetStatistic then return nil end
+        if OA.Stat(STAT_DEATHS) > def.maxDeaths then return nil end
+        return UnitLevel("player"), def.target
+    end,
+    -- Finished any of <quests> (a list, or { Alliance = {...}, Horde = {...} }).
+    quest      = function(def)
+        local list = def.quests[UnitFactionGroup("player") or ""] or def.quests
+        for _, id in ipairs(list) do
+            if OA.QuestDone(id) then return 1, 1 end
+        end
+        return 0, 1
+    end,
+    -- Earned every one of the achievements in <ids> (only the ones that exist count).
+    meta       = function(def)
+        local gd = OA.GuildData()
+        local mine = gd and gd.members[OA.Me()] or {}
+        local n, total = 0, 0
+        for _, id in ipairs(def.ids) do
+            if OA.byId[id] then
+                total = total + 1
+                if OA.IsEarnedRec(mine[id]) then n = n + 1 end
+            end
+        end
+        if total == 0 then return nil end
+        return n, total
+    end,
+    -- Something this character has done <target> times since installing (OA.SPELL_COUNTERS).
+    counter    = function(def)
+        local c = OA.CharData().counters
+        return c and c[def.counter] or 0, def.target
+    end,
 }
+
+-- Whether this character has finished a quest (the game keeps this for every quest ever done).
+function OA.QuestDone(id)
+    local f = (C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted) or rawget(_G, "IsQuestFlaggedCompleted")
+    if not f then return false end
+    local ok, done = pcall(f, id)
+    return ok and done == true
+end
+
+-- Count a spell this character cast (Snowball, ...), for "counter" achievements.
+function OA.CountSpell(spellID)
+    local key = OA.SPELL_COUNTERS and OA.SPELL_COUNTERS[spellID]
+    if not key or not OA.Me() then return end
+    local c = OA.CharData()
+    c.counters = c.counters or {}
+    c.counters[key] = (c.counters[key] or 0) + 1
+    if OA.QueueCheck then OA.QueueCheck() end
+end
 
 OA.PROGRESS = progress -- other files add kinds (Zones.lua)
 
@@ -1245,17 +1299,30 @@ function OA.CheckAll(silent)
     TouchDay()
     local mine = gd.members[OA.Me()] or {}
     local caughtUp = 0
-    for _, def in ipairs(OA.ACHIEVEMENTS) do
-        if not mine[def.id] then
-            local cur, goal = OA.Progress(def)
-            if cur and goal then
-                if cur >= goal then
-                    local quiet = silent or not seenOpen[def.id]
-                    OA.Award(def.id, quiet)
-                    if quiet and not silent then caughtUp = caughtUp + 1 end
-                    mine = gd.members[OA.Me()] or mine
-                else
-                    seenOpen[def.id] = true
+    -- Meta achievements (made of other achievements) go last, so they see this pass's
+    -- unlocks; one completed by a catch-up unlock is a catch-up too.
+    local function LastPartQuiet(def)
+        local newest
+        for _, id in ipairs(def.ids) do
+            local r = mine[id]
+            if r and r.t and (not newest or r.t >= newest.t) then newest = r end
+        end
+        return newest and (newest.old or newest.dated)
+    end
+    for pass = 1, 2 do
+        for _, def in ipairs(OA.ACHIEVEMENTS) do
+            if (def.kind == "meta") == (pass == 2) and not mine[def.id] then
+                local cur, goal = OA.Progress(def)
+                if cur and goal then
+                    if cur >= goal then
+                        local quiet = silent or not seenOpen[def.id]
+                            or (def.kind == "meta" and LastPartQuiet(def)) or false
+                        OA.Award(def.id, quiet)
+                        if quiet and not silent then caughtUp = caughtUp + 1 end
+                        mine = gd.members[OA.Me()] or mine
+                    else
+                        seenOpen[def.id] = true
+                    end
                 end
             end
         end
@@ -1358,6 +1425,7 @@ for _, e in ipairs({
     "NEW_MOUNT_ADDED", "NEW_PET_ADDED", "COMPANION_LEARNED", "QUEST_TURNED_IN", "PLAYER_DEAD",
     "TAXIMAP_CLOSED", "PLAYER_ENTERING_WORLD", "PLAYER_PVP_KILLS_CHANGED", "UPDATE_FACTION",
     "DUEL_FINISHED", "UPDATE_BATTLEFIELD_STATUS",
+    "UNIT_SPELLCAST_SUCCEEDED", -- counted spells (Snowball...)
 }) do
     pcall(ev.RegisterEvent, ev, e) -- not every client has every event
 end
@@ -1386,6 +1454,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if started then OnAddonMessage(...) end
     elseif event == "ENCOUNTER_END" then
         OnEncounterEnd(...)
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local unit, _, spellID = ...
+        if started and unit == "player" and OA.SPELL_COUNTERS and OA.SPELL_COUNTERS[spellID] then
+            OA.CountSpell(spellID)
+        end
     elseif event == "CHAT_MSG_GUILD" then
         if not started then return end
         -- My own line? Compare GUIDs (the 12th argument); names can be spelled differently.
@@ -1463,6 +1536,28 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
         end
         OA.Print("Guild data: " .. tostring(OA.GuildKey()))
         if OA.LegacyDebug then OA.LegacyDebug() end
+    elseif cmd == "quests" then
+        -- The attunement and holiday quest ids, with their names, to check they're right.
+        local db
+        local loader = rawget(_G, "QuestieLoader")
+        if type(loader) == "table" and loader.ImportModule then
+            local ok, m = pcall(loader.ImportModule, loader, "QuestieDB")
+            if ok then db = m end
+        end
+        local names = {}
+        for _, id in ipairs(OA.CHECK_QUESTS or {}) do
+            local name
+            if type(db) == "table" and db.QueryQuestSingle then
+                local ok, n = pcall(db.QueryQuestSingle, id, "name")
+                if ok and type(n) == "string" then name = n end
+            end
+            if not name and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+                local ok, n = pcall(C_QuestLog.GetTitleForQuestID, id)
+                if ok and type(n) == "string" then name = n end
+            end
+            names[#names + 1] = ("%d %s%s"):format(id, name or "?", OA.QuestDone(id) and " (done)" or "")
+        end
+        OA.Print("Quest ids: " .. table.concat(names, ", "))
     elseif cmd == "list" then
         OA.Print("achievements (id - name, points):")
         for _, def in ipairs(OA.ACHIEVEMENTS) do
