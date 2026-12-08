@@ -1,0 +1,112 @@
+# Publishes a release when a version tag is pushed (v0.2.0, v0.2.0-beta, v0.2.0-alpha).
+# Ordinary pushes publish nothing.
+#
+# Setup (once), in the repo's Settings -> Secrets and variables -> Actions:
+#   secret   CF_API_KEY       a CurseForge API token (CurseForge -> account -> API tokens)
+#   variable CF_PROJECT_ID    the project id ("About Project" box on the CurseForge page)
+#   variable CF_GAME_VERSION  the game version to file it under, by name as CurseForge lists it
+#                             (or its numeric id), e.g. the one picked for the first upload
+#
+# Each run: checks the tag matches the .toc's ## Version, zips the OpenAchievement folder,
+# takes that version's notes from CHANGELOG.md, uploads to CurseForge, and makes a GitHub Release.
+# Release type: "-alpha" / "-beta" in the tag, otherwise "release".
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+      CF_GAME_VERSION: ${{ vars.CF_GAME_VERSION }}
+      ADDON: OpenAchievement
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check settings
+        run: |
+          missing=""
+          [ -n "$CF_API_KEY" ]      || missing="$missing secret:CF_API_KEY"
+          [ -n "$CF_PROJECT_ID" ]   || missing="$missing variable:CF_PROJECT_ID"
+          [ -n "$CF_GAME_VERSION" ] || missing="$missing variable:CF_GAME_VERSION"
+          if [ -n "$missing" ]; then echo "::error::Not set up yet:$missing"; exit 1; fi
+
+      - name: Version
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          BASE="${VER%%-*}"
+          TOC_VER=$(grep -m1 '^## Version:' "$ADDON/$ADDON.toc" | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
+          if [ "$TOC_VER" != "$BASE" ]; then
+            echo "::error::Tag $TAG does not match the .toc's ## Version: $TOC_VER"; exit 1
+          fi
+          case "$VER" in
+            *-alpha*) TYPE=alpha ;;
+            *-beta*)  TYPE=beta ;;
+            *)        TYPE=release ;;
+          esac
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          echo "TYPE=$TYPE" >> "$GITHUB_ENV"
+          echo "Releasing $ADDON $VER as $TYPE"
+
+      - name: Changelog
+        run: |
+          # The section under "## <version>" up to the next "## " heading.
+          awk -v v="$BASE" '
+            /^## / { if (found) exit; if ($0 == "## " v || index($0, "## " v " ") == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no \"## $BASE\" section"; exit 1
+          fi
+          cat notes.md
+
+      - name: Package
+        run: |
+          ZIP="$ADDON-$VER.zip"
+          zip -r -X "$ZIP" "$ADDON" -x '*.DS_Store' -x '*Thumbs.db'
+          unzip -l "$ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload to CurseForge
+        run: |
+          API="https://wow.curseforge.com/api"
+          if echo "$CF_GAME_VERSION" | grep -Eq '^[0-9]+$'; then
+            GV_IDS="[$CF_GAME_VERSION]"
+          else
+            curl -sf -H "X-Api-Token: $CF_API_KEY" "$API/game/versions" > versions.json
+            GV_IDS=$(jq -c --arg n "$CF_GAME_VERSION" '[.[] | select(.name == $n) | .id]' versions.json)
+            if [ "$GV_IDS" = "[]" ]; then
+              echo "::error::CurseForge has no game version named \"$CF_GAME_VERSION\". Closest names:"
+              jq -r '.[].name' versions.json | sort -u | grep -F "${CF_GAME_VERSION%.*}" || true
+              exit 1
+            fi
+            if [ "$(echo "$GV_IDS" | jq length)" -gt 1 ]; then
+              echo "::error::\"$CF_GAME_VERSION\" matches several CurseForge versions $GV_IDS; set CF_GAME_VERSION to one id:"
+              jq -r --arg n "$CF_GAME_VERSION" '.[] | select(.name == $n) | "\(.id)  type \(.gameVersionTypeID)"' versions.json
+              exit 1
+            fi
+          fi
+          META=$(jq -n --rawfile log notes.md --arg name "$ADDON $VER" --arg type "$TYPE" --argjson gv "$GV_IDS" \
+            '{changelog: $log, changelogType: "markdown", displayName: $name, gameVersions: $gv, releaseType: $type}')
+          curl -sS --fail-with-body -H "X-Api-Token: $CF_API_KEY" \
+            -F "metadata=$META" -F "file=@$ZIP" \
+            "$API/projects/$CF_PROJECT_ID/upload-file"
+          echo
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""
+          [ "$TYPE" != "release" ] && PRE="--prerelease"
+          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$ADDON $VER" --notes-file notes.md $PRE
