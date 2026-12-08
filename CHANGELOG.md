@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.2 (unreleased)
+- Version check: you're told once when a guildmate has a newer OpenAchievement, and the addon
+  remembers which guildmates have it.
 - Achievement rows: the progress bar no longer covers the description.
 - Side menu: "Legacy Challenges" is now "Challenges" (under the Legacy heading), and long labels
   no longer run into the status dot. Cleaner logo nameplate.

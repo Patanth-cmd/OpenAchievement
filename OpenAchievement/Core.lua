@@ -10,6 +10,28 @@ function OA.Print(...)
     print(OA.COLOR .. "OpenAchievement:|r", ...)
 end
 
+-- This addon's version, from the .toc ("0.1.2"), and a way to compare two of them.
+do
+    local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or rawget(_G, "GetAddOnMetadata")
+    local ok, v = pcall(get or function() end, ADDON, "Version")
+    OA.VERSION = (ok and type(v) == "string" and v:match("^%d+[%.%d]*")) or "0"
+end
+
+-- -1, 0 or 1 as version a is older than, the same as, or newer than b. Junk counts as 0.
+function OA.CompareVersions(a, b)
+    local function parts(v)
+        local t = {}
+        for n in tostring(v or ""):gmatch("%d+") do t[#t + 1] = tonumber(n) or 0 end
+        return t
+    end
+    local x, y = parts(a), parts(b)
+    for i = 1, math.max(#x, #y) do
+        local p, q = x[i] or 0, y[i] or 0
+        if p ~= q then return p < q and -1 or 1 end
+    end
+    return 0
+end
+
 -------------------------------------------------------------------------------
 -- Achievement index
 -------------------------------------------------------------------------------
@@ -715,24 +737,96 @@ OA.SendMyRecords = SendMyRecords
 local wasEmpty, restoreAsked = false, nil
 function OA.Sync()
     if wasEmpty then
-        OA.Send("H;new", "NORMAL")
+        OA.Send("H;new;v=" .. OA.VERSION, "NORMAL")
         restoreAsked = GetTime()
         wasEmpty = false
     else
-        OA.Send("H", "NORMAL")
+        OA.Send("H;v=" .. OA.VERSION, "NORMAL")
     end
     SendMyRecords(true)
 end
 
+-------------------------------------------------------------------------------
+-- Who has the addon, and with which version. Learned from every message they send; the
+-- version comes with their hello ("H;v=0.1.2"), or with a "V;0.1.2" reply when someone
+-- with an older version logs in. Only one newer client replies (whoever's random wait ends
+-- first; the rest hear it and stay quiet), so a login doesn't set off a wave of messages.
+-- If anyone has a newer version than mine, I'm told once.
+-------------------------------------------------------------------------------
+-- Kept per guild in the saved data: gd.users[name] = { v = version or nil, t = last heard }.
+local USER_DAYS = 30        -- not heard from in this long: probably uninstalled, not counted
+local newerSeen, versionReply = nil, nil
+
+local function Users()
+    local gd = OA.GuildData()
+    if not gd then return nil end
+    gd.users = gd.users or {}
+    return gd.users
+end
+
+local function SawUser(name, v)
+    local users = Users()
+    if not users or not name then return end
+    local u = users[name] or {}
+    users[name] = u
+    u.t = GetServerTime()
+    if v and v:match("^%d+[%.%d]*$") and #v <= 16 then
+        u.v = v
+        if OA.CompareVersions(v, OA.VERSION) > 0 and (not newerSeen or OA.CompareVersions(v, newerSeen) > 0) then
+            newerSeen = v
+            OA.Print(("A guildmate has OpenAchievement %s (you have %s). Update it from CurseForge when you can."):format(v, OA.VERSION))
+        end
+    end
+end
+OA.SawUser = SawUser
+
+-- How many guildmates have the addon, and how many of those are online now.
+-- (Only current guild members; their version, if known, is in Users()[name].v.)
+function OA.AddonUserCount()
+    local total, online = 0, 0
+    local cutoff = GetServerTime() - USER_DAYS * 86400
+    for name, u in pairs(Users() or {}) do
+        local r = OA.roster and OA.roster[name]
+        if name ~= OA.Me() and r and (u.t or 0) >= cutoff then
+            total = total + 1
+            if r.online then online = online + 1 end
+        end
+    end
+    return total, online
+end
+function OA.AddonUsers() return Users() or {} end
+
 local handlers = {}
+
+handlers.V = function(sender, parts)
+    SawUser(sender, parts[2])
+    if versionReply and OA.CompareVersions(parts[2], versionReply) >= 0 then versionReply = nil end
+end
 
 -- Someone with empty saved data gets their history back from ONE guildmate: everyone waits
 -- a random moment, and whoever's turn comes first answers; the rest see the answer and stay
 -- quiet.
 local restoreWait = {}
 handlers.H = function(sender, parts)
+    local isNew, theirs = false, nil
+    for i = 2, #parts do
+        if parts[i] == "new" then isNew = true end
+        local v = parts[i]:match("^v=(.+)$")
+        if v then theirs = v end
+    end
+    SawUser(sender, theirs)
+    -- Behind (or too old to say): one of us tells them there's something newer.
+    if OA.CompareVersions(theirs or "0", OA.VERSION) < 0 then
+        versionReply = OA.VERSION
+        C_Timer.After(3 + math.random() * 12, function()
+            if versionReply then
+                versionReply = nil
+                OA.Send("V;" .. OA.VERSION, "NORMAL")
+            end
+        end)
+    end
     C_Timer.After(2 + math.random() * 8, function() SendMyRecords(false) end)
-    if parts[2] == "new" then
+    if isNew then
         local gd = OA.GuildData()
         if gd and gd.members[sender] and next(gd.members[sender]) then
             restoreWait[sender] = true
@@ -782,7 +876,10 @@ local function OnAddonMessage(prefix, text, channel, sender)
     if not sender or sender == OA.Me() or not OA.GuildData() then return end
     local parts = Split(text, ";")
     local handler = handlers[parts[1]]
-    if handler then pcall(handler, sender, parts) end
+    if handler then
+        pcall(SawUser, sender) -- any message means they have the addon
+        pcall(handler, sender, parts)
+    end
 end
 OA._OnAddonMessage = OnAddonMessage -- for tests
 

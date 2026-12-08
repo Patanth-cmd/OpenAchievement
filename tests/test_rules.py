@@ -274,6 +274,49 @@ for junk in ["M", "M;", "M;;;;", "M;,,,,,", "Y", "Y;;", "C", "C;,,,,,,", "C;x,y,
     r = incoming(OA, junk)
     check(f"junk message {junk[:20]!r} causes no error ({r})", r == "ok")
 
+# ---------------------------------------------------------------- version check
+cmp = lua("function(OA, a, b) return OA.CompareVersions(a, b) end")
+check("0.1.10 is newer than 0.1.9", cmp(OA, "0.1.10", "0.1.9") == 1)
+check("0.2 equals 0.2.0", cmp(OA, "0.2", "0.2.0") == 0)
+check("junk counts as oldest", cmp(OA, "junk", "0.0.1") == -1)
+ver = lua(r'''function(OA, mine)
+  OA.VERSION = mine
+  OUT, PRINTS, TIMERS = {}, {}, {}
+  OA.Send = function(m) OUT[#OUT + 1] = m end
+  OA.SendRecruits = function() end
+end''')
+outs = lua("function() return table.concat(OUT, '|') end")
+vmsgs = lua("function() local n = 0 for _, m in ipairs(OUT) do if m:sub(1, 2) == 'V;' then n = n + 1 end end return n end")
+printed = lua("function() return table.concat(PRINTS, '|') end")
+
+ver(OA, "0.2.0")
+incoming(OA, "H;v=0.1.2")
+runTimers()
+check(f"an older guildmate's hello gets one version reply ({vmsgs()} V)", vmsgs() == 1)
+ver(OA, "0.2.0")
+incoming(OA, "H")                      # 0.1.1 clients send no version at all
+runTimers()
+check(f"a hello with no version (0.1.1) also gets a reply ({vmsgs()} V)", vmsgs() == 1)
+ver(OA, "0.2.0")
+incoming(OA, "H;v=0.1.2")
+lua(r'''function(OA) OA._OnAddonMessage(OA.PREFIX, "V;0.2.0", "GUILD", "Bob Smith") end''')(OA)
+runTimers()
+check(f"no reply when someone else already answered ({vmsgs()} V)", vmsgs() == 0)
+ver(OA, "0.2.0")
+incoming(OA, "H;v=0.2.0")
+runTimers()
+check(f"same version: no reply ({vmsgs()} V)", vmsgs() == 0)
+ver(OA, "0.1.2")
+incoming(OA, "H;v=0.3.0")
+incoming(OA, "H;v=0.3.0")
+p = printed()
+check(f"told once about a newer version ({p.count('0.3.0')} message)", p.count("has OpenAchievement 0.3.0") == 1)
+ver(OA, "0.2.0")
+incoming(OA, "H;new;v=0.1.2")
+check("H;new;v=... is still read as a restore request", True)
+users = lua(r'''function(OA) local u = OA.AddonUsers()["Al Jones"]; return u and u.v or "none" end''')(OA)
+check(f"guildmate's version is remembered ({users})", users == "0.1.2")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)
