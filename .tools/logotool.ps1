@@ -66,6 +66,31 @@ public static class LogoTool {
         return bmp;
     }
 
+    // Clear (alpha 0) every pixel above a piecewise-linear top edge or below a
+    // piecewise-linear bottom edge. Edges are x/y points (image coordinates), sorted by x.
+    static int EdgeAt(int[] xs, int[] ys, int x) {
+        if (x <= xs[0]) return ys[0];
+        for (int i = 1; i < xs.Length; i++) {
+            if (x <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / Math.Max(1, xs[i] - xs[i - 1]);
+        }
+        return ys[ys.Length - 1];
+    }
+    public static Bitmap ClearOutside(Bitmap src, int[] topX, int[] topY, int[] botX, int[] botY) {
+        int w = src.Width, h = src.Height;
+        var b = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(b)) g.DrawImage(src, 0, 0, w, h);
+        var data = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        var px = new byte[w * h * 4];
+        Marshal.Copy(data.Scan0, px, 0, px.Length);
+        for (int x = 0; x < w; x++) {
+            int top = EdgeAt(topX, topY, x), bot = EdgeAt(botX, botY, x);
+            for (int y = 0; y < h; y++) if (y < top || y > bot) px[(y * w + x) * 4 + 3] = 0;
+        }
+        Marshal.Copy(px, 0, data.Scan0, px.Length);
+        b.UnlockBits(data);
+        return b;
+    }
+
     // Smallest rectangle holding every pixel with alpha > 8.
     public static Rectangle Bounds(Bitmap b) {
         int minX = b.Width, minY = b.Height, maxX = -1, maxY = -1;

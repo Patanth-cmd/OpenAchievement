@@ -10,7 +10,16 @@ $src = [Drawing.Bitmap]::FromFile("$br\source\OA-original.png")
 $k = [LogoTool]::Key($src, 6)
 $clear = [Drawing.Color]::Transparent
 $full = [LogoTool]::Bounds($k)                                   # whole logo, trimmed
-$plate = New-Object Drawing.Rectangle 20, 400, 1496, 335          # "OpenAchievement" nameplate
+# "OpenAchievement" nameplate: cut from the logo, then everything outside its own outline
+# (emblem, trophy stem, side diamonds) cleared. Outline points are in source-image pixels.
+$px0 = 20; $py0 = 398
+$plateSrc = New-Object Drawing.Rectangle $px0, $py0, 1496, 342
+function Shift([int[]]$v, [int]$by) { [int[]]($v | ForEach-Object { $_ - $by }) }
+$topX = Shift @(20, 120, 452, 502, 1040, 1090, 1415, 1516) $px0; $topY = Shift @(500, 401, 401, 452, 452, 401, 401, 500) $py0
+$botX = Shift @(20, 130, 1406, 1516) $px0;                         $botY = Shift @(650, 740, 740, 650) $py0
+$plateCrop = $k.Clone($plateSrc, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$plateImg = [LogoTool]::ClearOutside($plateCrop, $topX, $topY, $botX, $botY)
+$plate = New-Object Drawing.Rectangle 0, 0, $plateImg.Width, $plateImg.Height
 $cx = 765; $cy = 810; $r = 103                                    # checkmark badge circle
 $badge = New-Object Drawing.Rectangle ($cx - $r), ($cy - $r), (2 * $r), (2 * $r)
 
@@ -41,7 +50,7 @@ foreach ($w in 1024, 512, 400) {
 # Nameplate banner
 foreach ($w in 1024, 512) {
     $h = [int][Math]::Round($w * $plate.Height / $plate.Width)
-    Save-Png ([LogoTool]::Fit($k, $plate, $w, $h, 0, $clear)) "$br\banner\OpenAchievement-banner-$w.png"
+    Save-Png ([LogoTool]::Fit($plateImg, $plate, $w, $h, 0, $clear)) "$br\banner\OpenAchievement-banner-$w.png"
 }
 # Badge icons (source circle is ~206 px, so 256 is the largest that stays sharp)
 foreach ($w in 256, 128, 64, 32, 16) { Save-Png (New-Badge $w) "$br\icon\OpenAchievement-icon-$w.png" }
@@ -59,4 +68,4 @@ Save-Png $soc "$br\social\OpenAchievement-social-1280x640.png"
 
 # In-game textures (TGA, power-of-two sizes)
 $icon = New-Badge 128; [LogoTool]::SaveTga($icon, "$media\Icon.tga"); $icon.Dispose(); "Media\Icon.tga"
-$ban = [LogoTool]::Fit($k, $plate, 512, 128, 0, $clear); [LogoTool]::SaveTga($ban, "$media\Banner.tga"); $ban.Dispose(); "Media\Banner.tga"
+$ban = [LogoTool]::Fit($plateImg, $plate, 512, 128, 0, $clear); [LogoTool]::SaveTga($ban, "$media\Banner.tga"); $ban.Dispose(); "Media\Banner.tga"

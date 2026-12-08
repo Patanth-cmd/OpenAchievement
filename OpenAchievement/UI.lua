@@ -526,8 +526,9 @@ local AcquireCard = Pool(function()
     r.date = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     r.date:SetPoint("TOPRIGHT", r.pbox, "TOPLEFT", -10, -2)
 
+    -- Bottom of the card, under the text column (icon: 12 + 38 wide, then a 10 gap).
     r.prog = ProgressBar(r, 200, 12)
-    r.prog:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 10, 0)
+    r.prog:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 60, 7)
 
 
     r.track = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -577,6 +578,19 @@ local AcquireCard = Pool(function()
     return r
 end)
 
+-- With a progress bar the name and description move up to make room for it at the
+-- bottom; without one they sit level with the icon.
+local function CardBar(r, show)
+    r.name:ClearAllPoints()
+    if show then
+        r.name:SetPoint("TOPLEFT", r, "TOPLEFT", 60, -6)
+        r.prog:Show()
+    else
+        r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -1)
+        r.prog:Hide()
+    end
+end
+
 local function FillCard(r, def, rec, isMe)
     local earned = OA.IsEarnedRec(rec)
     r.def, r.rec, r.legacy, r.mine = def, rec, nil, isMe
@@ -618,9 +632,9 @@ local function FillCard(r, def, rec, isMe)
     if isMe and not earned then cur, goal = OA.Progress(def) end
     if cur and goal and goal > 1 then
         r.prog:SetProgress(math.min(cur, goal), goal)
-        r.prog:Show()
+        CardBar(r, true)
     else
-        r.prog:Hide()
+        CardBar(r, false)
     end
 end
 
@@ -652,7 +666,7 @@ local function FillLegacyCard(r, e)
             r.date:SetText(e.mine and "Completed" or "Completed (alt)")
         end
         Color(r.date, C.textDesc)
-        r.prog:Hide()
+        CardBar(r, false)
     else
         r:SetBackdropColor(0.12, 0.12, 0.15, 1)
         r:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], C.border[4])
@@ -665,9 +679,9 @@ local function FillLegacyCard(r, e)
         r.date:SetText("")
         if e.critTotal > 1 and e.critDone then
             r.prog:SetProgress(e.critDone, e.critTotal)
-            r.prog:Show()
+            CardBar(r, true)
         else
-            r.prog:Hide()
+            CardBar(r, false)
         end
     end
 end
@@ -1383,12 +1397,16 @@ local function NavItem(nav, key, label, icon, anchor, cat)
     item.icon:AddMaskTexture(mask)
 
     item.text = item:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    item.text:SetPoint("LEFT", item.icon, "RIGHT", 8, 0)
-    item.text:SetText(label)
-
     item.dot = item:CreateTexture(nil, "OVERLAY")
     item.dot:SetSize(6, 6)
     item.dot:SetPoint("RIGHT", -12, 0)
+
+    -- Stops short of the dot; a label that's too long is cut off, never drawn over it.
+    item.text:SetPoint("LEFT", item.icon, "RIGHT", 8, 0)
+    item.text:SetPoint("RIGHT", item.dot, "LEFT", -6, 0)
+    item.text:SetJustifyH("LEFT")
+    item.text:SetWordWrap(false)
+    item.text:SetText(label)
     local dmask = item:CreateMaskTexture()
     dmask:SetAllPoints(item.dot)
     dmask:SetTexture(ROUND_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
@@ -1509,7 +1527,7 @@ local function Build()
         anchor = NavItem(nav, "cat:" .. cat, cat, CatIcon(cat), anchor, cat)
     end
     anchor = NavLabel(nav, "LEGACY", anchor, 10)
-    anchor = NavItem(nav, "legacy", "Legacy Challenges", LEGACY_ICON, anchor)
+    anchor = NavItem(nav, "legacy", "Challenges", LEGACY_ICON, anchor)   -- under the LEGACY heading
     anchor = NavItem(nav, "stats", "Statistics", "Interface\\Icons\\INV_Misc_Book_09", anchor)
     anchor = NavLabel(nav, "GUILD", anchor, 10)
     anchor = NavItem(nav, "feed", "Guild Feed", "Interface\\Icons\\INV_Misc_Note_01", anchor)
