@@ -15,6 +15,7 @@ Core.lua
 Legacy.lua
 Zones.lua
 Recruitment.lua
+Guild.lua
 UI.lua
 ChatLinks.lua
 MinimapButton.lua

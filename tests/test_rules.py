@@ -351,6 +351,37 @@ check("rally phrase matches 'For the guild!'", lua(r'''function(OA)
   local got; local real = OA.Award; OA.Award = function(id) got = id end
   OA.CheckChat("  For the guild!! "); OA.Award = real; return got end''')(OA) == "rally")
 
+# ---------------------------------------------------------------- guild features
+title = lua("function(OA, p) local t, n = OA.TitleFor(p); return t .. '/' .. tostring(n) end")
+check(f"titles: 0 -> {title(OA, 0)}, 160 -> {title(OA, 160)}, 5000 -> {title(OA, 5000)}",
+      title(OA, 0) == "Initiate/50" and title(OA, 160) == "Knight/300" and title(OA, 5000) == "Paragon/nil")
+ws = lua(r'''function(OA)
+  local bad = {}
+  for d = 0, 13 do
+    local t = 1765000000 + d * 86400 + 3600 * 13
+    local s = OA._WeekStart(t)
+    local w = date("*t", s)
+    if w.wday ~= 2 or w.hour ~= 0 or s > t or t - s >= 7 * 86400 then bad[#bad + 1] = date("%a %d", t) end
+  end
+  return table.concat(bad, ",")
+end''')(OA)
+check(f"week starts on the Monday before, every day of two weeks ({ws or 'ok'})", ws == "")
+wg = lua(r'''function(OA)
+  local now = GetServerTime()
+  local ws = OA._WeekStart(now)
+  GD.members = { ["Al Jones"] = {}, ["Bob Smith"] = {} }
+  GD.members[OA.Me()] = {}
+  local ids = {}
+  for i, def in ipairs(OA.ACHIEVEMENTS) do if i <= 40 then ids[#ids + 1] = def.id end end
+  for i = 1, 3 do GD.members["Al Jones"][ids[i]] = { t = ws + 60 } end
+  GD.members["Bob Smith"][ids[4]] = { t = ws + 60 }
+  GD.members["Bob Smith"][ids[5]] = { t = ws + 60, old = true }  -- catch-up: not counted
+  for i = 6, 25 do GD.members["Bob Smith"][ids[i]] = { t = ws - 86400 } end  -- last week: 20
+  local cur, goal, top, topN = OA.WeeklyGoal()
+  return cur .. "/" .. goal .. " " .. tostring(top) .. ":" .. topN
+end''')(OA)
+check(f"weekly goal counts this week's live unlocks; goal from last week ({wg})", wg == "4/25 Al Jones:3")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)

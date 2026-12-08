@@ -309,6 +309,30 @@ local function AchTooltip(owner, def, rec, anchor, tt, canTrack)
         end
         if #who > 10 then tt:AddLine(("  ...and %d more"):format(#who - 10), 0.5, 0.5, 0.55) end
     end
+    -- Raids and attunements: guildmates with the addon who still need it, online first.
+    if OA.WantsWhoNeeds and OA.WantsWhoNeeds(def) then
+        local need = OA.StillNeeds(def.id)
+        if #need > 0 then
+            tt:AddLine(" ")
+            tt:AddLine(("Still needed by %d:"):format(#need), 0.85, 0.85, 0.87)
+            local parts = {}
+            for i = 1, math.min(#need, 8) do
+                local e = need[i]
+                parts[#parts + 1] = ClassHex(e.name) .. OA.ShortName(e.name) .. "|r" ..
+                    (e.online and "" or MUTED_HEX .. " (off)|r")
+            end
+            tt:AddLine("  " .. table.concat(parts, ", ") .. (#need > 8 and ("  ...and %d more"):format(#need - 8) or ""), 1, 1, 1, true)
+        end
+    end
+    -- Looking at someone else's: whether I have it.
+    if rec ~= OA.GetRecord(OA.Me(), def.id) then
+        local mine = OA.GetRecord(OA.Me(), def.id)
+        if OA.IsEarnedRec(mine) then
+            tt:AddLine("You earned it " .. date("%d %b %Y", mine.t), 0.3, 1, 0.3)
+        else
+            tt:AddLine("You haven't earned it yet.", 0.6, 0.6, 0.65)
+        end
+    end
     if tt == GameTooltip then
         tt:AddLine("Shift-click to link it in chat.", 0.45, 0.45, 0.5)
         if canTrack and OA.CanTrack(def) then
@@ -796,15 +820,59 @@ local function DrawSummary(name, isMe)
         end
     end
 
+    -- Mine: the closest unearned achievements.
+    if isMe and OA.AlmostThere then
+        local close = OA.AlmostThere(3)
+        if #close > 0 then
+            y = y + 12
+            y = SectionHeader("Almost There", y)
+            local m = MemberRecords(name)
+            for _, e in ipairs(close) do
+                local r = AcquireCard()
+                r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+                FillCard(r, e.def, m[e.def.id], isMe)
+                y = y + CARD_H + 6
+            end
+        end
+    end
+
+    local half = (CW - 8) / 2
+    -- The guild's goal for the week (on everyone's summary).
+    if OA.WeeklyGoal then
+        y = y + 12
+        y = SectionHeader("This Week in the Guild", y)
+        local cur, goal, top, topN, ends = OA.WeeklyGoal()
+        local t = AcquireTile()
+        FillTile(t, CW, "Achievements earned by the guild this week", cur, goal)
+        t:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+        y = y + 54
+        local days = math.max(0, math.ceil((ends - GetServerTime()) / 86400))
+        local line = (cur >= goal and "Goal reached! " or "") ..
+            ("%d day%s left."):format(days, days == 1 and "" or "s")
+        if top then
+            line = line .. ("  Most this week: %s%s|r (%d)."):format(ClassHex(top), OA.ShortName(top), topN)
+        end
+        Note(line, 6, y - 4, C.textDesc)
+        y = y + 18
+    end
+
     y = y + 12
     y = SectionHeader("Progress Overview", y)
     local pts, n = OA.MemberStats(name)
-    local half = (CW - 8) / 2
+    -- Someone else: what we have in common.
+    if not isMe and OA.Compare then
+        local both, theirs, mineOnly = OA.Compare(name, OA.Me())
+        Note(("You both have %d. They have %d you don't; you have %d they don't."):format(both, theirs, mineOnly),
+            6, y - 4, C.textDesc)
+        y = y + 18
+    end
     local t1 = AcquireTile()
     FillTile(t1, half, "Achievements Earned", n, #OA.ACHIEVEMENTS)
     t1:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
     local t2 = AcquireTile()
-    FillTile(t2, half, "Points", pts, MAX_POINTS)
+    local title, nextAt = OA.TitleFor(pts)
+    FillTile(t2, half, "Points  -  " .. title, pts, MAX_POINTS)
+    if nextAt then t2.count:SetText(pts .. " / " .. MAX_POINTS .. MUTED_HEX .. "  (next title at " .. nextAt .. ")|r") end
     t2:SetPoint("TOPLEFT", content, "TOPLEFT", half + 8, -y)
     y = y + 54
 
@@ -1126,6 +1194,7 @@ local function DrawBoard()
         if rc then r.rank:SetTextColor(rc[1], rc[2], rc[3]) else Color(r.rank, C.textDesc) end
         local info = OA.roster[e.name]
         local shown = ClassHex(e.name) .. OA.ShortName(e.name) .. "|r"
+        shown = shown .. MUTED_HEX .. "  " .. OA.TitleFor(e.pts) .. "|r"
         if e.name == OA.Me() then shown = shown .. MUTED_HEX .. " (you)|r" end
         if info and not info.online then shown = shown .. MUTED_HEX .. " - offline|r" end
         r.name:SetText(shown)
@@ -1900,6 +1969,12 @@ function OA.OpenTo(key)
     scroll:SetVerticalScroll(0)
     if key == "feed" then feedBox.sig = nil end
     Refresh()
+end
+
+-- Open a guild member's summary (nil or my own name: mine).
+function OA.ViewMember(name)
+    viewing = (name and name ~= OA.Me()) and name or nil
+    OA.OpenTo("summary")
 end
 
 function OA.ToggleUI()

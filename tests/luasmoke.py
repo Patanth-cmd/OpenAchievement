@@ -59,4 +59,55 @@ print(rt.eval("""function(PK)
   for _, def in ipairs(PK.ACHIEVEMENTS) do if seen[def.id] then dup = dup + 1 end seen[def.id] = true end
   return ("%d achievements, %d duplicate ids, kinds without progress: %s"):format(n, dup, table.concat(missing, " "))
 end""")(PK))
+# Draw every page once with stub frames, so a mistake in page code shows up here and not
+# in the game. Frame methods are stubs; numbers the pages compute with are given real values.
+render = rt.eval(r"""function(PK)
+  local stubmt = getmetatable(STUB())
+  stubmt.__index = function(t, k)
+    if k == "GetWidth" or k == "GetHeight" or k == "GetScale" or k == "GetEffectiveScale"
+       or k == "GetVerticalScroll" or k == "GetStringWidth" or k == "GetLeft" or k == "GetTop"
+       or k == "GetFrameLevel" or k == "GetRight" or k == "GetBottom" or k == "GetVerticalScrollRange" then
+      return function() return 100 end
+    end
+    if k == "GetText" then return function() return "" end end
+    if k == "IsShown" or k == "IsVisible" then return function() return true end end
+    local v = STUB(); rawset(t, k, v); return v
+  end
+  local GD = { members = {}, recruits = {}, feed = {}, classes = {} }
+  PK.GuildData = function() return GD end
+  PK.Me = function() return "Tester Smith" end
+  PK.db = { settings = {}, chars = {} }
+  PK.CharData = function() return { } end
+  PK.Progress = function(def) return 1, 3 end
+  GD.members["Tester Smith"] = { lvl10 = { t = 1764990000 }, cook300 = { t = 1764990000 } }
+  GD.members["Al Jones"] = { lvl10 = { t = 1764990000 } }
+  PK.roster["Al Jones"] = { rank = 3, class = "MAGE", level = 30, online = true }
+  RAID_CLASS_COLORS = { MAGE = { r = 0.4, g = 0.8, b = 1 } }
+  GetServerTime = function() return 1765000000 end
+  UnitLevel = function() return 20 end
+  local reached = {}
+  for _, fn in ipairs({ "AlmostThere", "WeeklyGoal", "Compare", "StillNeeds", "TitleFor" }) do
+    local real = PK[fn]
+    PK[fn] = function(...) reached[fn] = true; return real(...) end
+  end
+  local errs = {}
+  local function try(label, f)
+    local ok, e = pcall(f)
+    if not ok then errs[#errs + 1] = label .. ": " .. tostring(e) end
+  end
+  try("open", function() PK.ToggleUI() end)
+  local keys = { "summary", "board", "stats", "recruitment", "legacy" }
+  for _, cat in ipairs({ "Leveling", "Feats", "Holidays", "Raids" }) do keys[#keys + 1] = "cat:" .. cat end
+  for _, k in ipairs(keys) do try(k, function() PK.OpenTo(k) end) end
+  try("tooltip", function() PK.AchTooltip(STUB(), PK.byId.onyxia, nil) end)
+  try("tooltip other", function() PK.AchTooltip(STUB(), PK.byId.lvl10, GD.members["Al Jones"].lvl10) end)
+  try("other member", function() PK.ViewMember("Al Jones") end)
+  for _, fn in ipairs({ "AlmostThere", "WeeklyGoal", "StillNeeds", "TitleFor" }) do
+    if not reached[fn] then errs[#errs + 1] = "never drawn: " .. fn end
+  end
+  return table.concat(errs, "\n")
+end""")
+errs = render(PK)
+print("pages draw OK" if not errs else "page errors:\n" + errs)
+ok = ok and not errs
 sys.exit(0 if ok else 1)

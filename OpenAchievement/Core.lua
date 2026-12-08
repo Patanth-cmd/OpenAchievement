@@ -1385,6 +1385,7 @@ local function Start(tries)
     end
     started = true
     CleanRecords()
+    if OA.InitUnitTooltip then pcall(OA.InitUnitTooltip) end
     MigrateNames()
     OA.RequestRoster()
     local gd = OA.GuildData()
