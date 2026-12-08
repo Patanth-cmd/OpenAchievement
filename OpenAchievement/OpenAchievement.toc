@@ -19,3 +19,4 @@ Guild.lua
 UI.lua
 ChatLinks.lua
 MinimapButton.lua
+Options.lua

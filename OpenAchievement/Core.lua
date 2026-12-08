@@ -911,11 +911,20 @@ local function FlushAnnounce()
     SendChatMessage(msg, "GUILD")
 end
 
+local shotPending = false
 function OA.OnEarned(id, opts)
     local def = OA.byId[id]
     if not def or (opts and opts.silent) then return end
     if OA.db.settings.toast and OA.ShowToast then OA.ShowToast(def) end
     OA.Print(("Achievement earned: %s%s|r (+%d points)"):format(OA.COLOR, def.name, def.points))
+    -- A screenshot once the pop-up is on screen (off unless turned on in the options).
+    if OA.db.settings.screenshot and not shotPending then
+        shotPending = true
+        C_Timer.After(1.2, function()
+            shotPending = false
+            if Screenshot then pcall(Screenshot) end
+        end)
+    end
     if OA.db.settings.announce and IsInGuild() then
         announceQueue[#announceQueue + 1] = def
         if #announceQueue == 1 then C_Timer.After(1.5, FlushAnnounce) end
@@ -1494,7 +1503,25 @@ local function Help()
     print("  /oa toast - turn the pop-up on/off")
     print("  /oa minimap - hide/show the minimap button")
     print("  /oa sync - ask online guild members for their achievements")
+    print("  /oa report [guild|party|raid|say|officer] - post your points and latest achievement")
+    print("  /oa options - open the options")
+    print("  /oa version - your version, and how many guildmates have the addon")
 end
+
+-- One line about my progress, for /oa report.
+function OA.ReportLine()
+    local me = OA.Me()
+    local pts, n = OA.MemberStats(me)
+    local title = OA.TitleFor and OA.TitleFor(pts) or nil
+    local line = ("OpenAchievement: %s%d points, %d/%d achievements."):format(
+        title and (title .. " - ") or "", pts, n, #OA.ACHIEVEMENTS)
+    local recent = OA.RecentFor(me, 1)[1]
+    local def = recent and OA.byId[recent.id]
+    if def then line = line .. " Latest: " .. def.name .. "." end
+    return line:sub(1, 250)
+end
+
+local REPORT_CHANNELS = { guild = "GUILD", party = "PARTY", raid = "RAID", say = "SAY", officer = "OFFICER", instance = "INSTANCE_CHAT" }
 
 SLASH_OPENACHIEVEMENT1 = "/oa"
 SLASH_OPENACHIEVEMENT2 = "/openachievement"
@@ -1574,6 +1601,24 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
         OA.Print("Achievement pop-ups " .. (OA.db.settings.toast and "on." or "off."))
     elseif cmd == "minimap" then
         if OA.ToggleMinimapButton then OA.ToggleMinimapButton() end
+    elseif cmd == "report" then
+        local ch = REPORT_CHANNELS[(rest or ""):lower()] or (rest == "" and "GUILD")
+        if not ch then
+            OA.Print("/oa report guild, party, raid, say or officer.")
+        elseif ch == "GUILD" and not IsInGuild() then
+            OA.Print("You're not in a guild.")
+        else
+            SendChatMessage(OA.ReportLine(), ch)
+        end
+    elseif cmd == "options" or cmd == "config" then
+        if OA.OpenOptions then OA.OpenOptions() end
+    elseif cmd == "screenshot" then
+        OA.db.settings.screenshot = not OA.db.settings.screenshot
+        OA.Print("Screenshot on each new achievement " .. (OA.db.settings.screenshot and "on." or "off."))
+    elseif cmd == "version" then
+        local total, online = OA.AddonUserCount()
+        OA.Print(("version %s. %d guildmate%s ha%s the addon (%d online)."):format(OA.VERSION, total,
+            total == 1 and "" or "s", total == 1 and "s" or "ve", online))
     elseif cmd == "sync" then
         if IsInGuild() then OA.Sync(); OA.Print("Asked the guild for achievements.") end
     else

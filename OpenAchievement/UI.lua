@@ -1106,16 +1106,48 @@ local STAT_GROUPS = {
 }
 
 local AcquireStatRow = Pool(function()
-    local r = CreateFrame("Frame", nil, content)
+    local r = CreateFrame("Button", nil, content)
     r:SetSize(CW, 22)
     r.bg = Tex(r, "BACKGROUND", 1, 1, 1, 0.03)
     r.bg:SetAllPoints()
+    r.hl = Tex(r, "HIGHLIGHT", A.r, A.g, A.b, 0.08)
+    r.hl:SetAllPoints()
     r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     r.label:SetPoint("LEFT", 10, 0)
     r.value = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     r.value:SetPoint("RIGHT", -10, 0)
+    -- The next achievement this statistic leads to (click to open its page).
+    r.next = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r.next:SetPoint("LEFT", 270, 0)
+    r.next:SetPoint("RIGHT", -110, 0)
+    r.next:SetJustifyH("LEFT")
+    r.next:SetWordWrap(false)
+    r:SetScript("OnClick", function(self)
+        if self.def then OA.OpenTo("cat:" .. self.def.category) end
+    end)
+    r:SetScript("OnEnter", function(self)
+        if self.def then AchTooltip(self, self.def, OA.GetRecord(OA.Me(), self.def.id)) end
+    end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return r
 end)
+
+-- The smallest unearned, non-secret achievement that counts this statistic.
+local STAT_KINDS = { mounts = "mounts", pets = "pets", hk = "hk", goldin = "goldin", goldout = "goldout" }
+local function NextFor(src)
+    local gd = OA.GuildData()
+    local mine = gd and gd.members[OA.Me()] or {}
+    local best
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        local match = (STAT_KINDS[src] and def.kind == STAT_KINDS[src])
+            or (type(src) == "number" and def.kind == "stat" and def.stat == src)
+        if match and not def.secret and def.target and not OA.IsEarnedRec(mine[def.id])
+            and (not best or def.target < best.target) then
+            best = def
+        end
+    end
+    return best
+end
 
 local function StatValue(s)
     local src = s[2]
@@ -1146,6 +1178,9 @@ local function DrawStats()
             Color(r.label, C.textLabel)
             r.value:SetText(Commas(StatValue(s)) .. (s.money and "g" or ""))
             r.value:SetTextColor(A.r, A.g, A.b)
+            local nd = NextFor(s[2])
+            r.def = nd
+            r.next:SetText(nd and (MUTED_HEX .. "next:|r " .. nd.name .. MUTED_HEX .. " at " .. Commas(nd.target) .. "|r") or "")
             y = y + 22
         end
     end

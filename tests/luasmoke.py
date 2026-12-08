@@ -102,6 +102,8 @@ render = rt.eval(r"""function(PK)
   try("tooltip", function() PK.AchTooltip(STUB(), PK.byId.onyxia, nil) end)
   try("tooltip other", function() PK.AchTooltip(STUB(), PK.byId.lvl10, GD.members["Al Jones"].lvl10) end)
   try("other member", function() PK.ViewMember("Al Jones") end)
+  try("options", function() PK.OpenOptions() end)
+  try("report", function() local l = PK.ReportLine(); assert(type(l) == "string" and #l < 255, "report line") end)
   for _, fn in ipairs({ "AlmostThere", "WeeklyGoal", "StillNeeds", "TitleFor" }) do
     if not reached[fn] then errs[#errs + 1] = "never drawn: " .. fn end
   end

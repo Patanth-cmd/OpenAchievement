@@ -146,8 +146,35 @@ function OpenAchievement_OnCompartmentLeave()
     GameTooltip:Hide()
 end
 
+-- A launcher for data-broker displays (Titan Panel, ChocolateBar, Bazooka...), if another
+-- addon has loaded LibDataBroker. We don't ship the library ourselves.
+local function RegisterBroker()
+    local stub = rawget(_G, "LibStub")
+    if type(stub) ~= "table" or not stub.GetLibrary then return end
+    local ok, ldb = pcall(stub.GetLibrary, stub, "LibDataBroker-1.1", true)
+    if not ok or type(ldb) ~= "table" or not ldb.NewDataObject or ldb:GetDataObjectByName("OpenAchievement") then return end
+    local obj = ldb:NewDataObject("OpenAchievement", {
+        type = "launcher",
+        label = "OpenAchievement",
+        icon = ICON,
+        OnClick = OnClick,
+        OnTooltipShow = function(tt)
+            tt:AddLine("OpenAchievement", 1, 0.78, 0.22)
+            local me = OA.Me and OA.Me()
+            if me and OA.MemberStats then
+                local points, count = OA.MemberStats(me)
+                tt:AddLine(("%d achievements, %d points"):format(count or 0, points or 0), 1, 1, 1)
+            end
+            tt:AddLine("|cffffd100Left-click|r  achievements", 0.8, 0.8, 0.8)
+            tt:AddLine("|cffffd100Right-click|r  guild feed window", 0.8, 0.8, 0.8)
+        end,
+    })
+    OA.broker = obj
+end
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 f:SetScript("OnEvent", function()
     C_Timer.After(1, OA.UpdateMinimapButton)
+    C_Timer.After(2, function() pcall(RegisterBroker) end)
 end)

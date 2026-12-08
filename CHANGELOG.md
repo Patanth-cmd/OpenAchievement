@@ -9,6 +9,10 @@
   attunements list who in the guild still needs them; another member's page shows what you
   have in common, and their achievement tooltips say whether you have it; titles by points
   (Initiate to Paragon) on the Summary and leaderboard.
+- An options panel (Esc > Options > AddOns, or `/oa options`), an optional screenshot on each
+  new achievement, `/oa report` to post your points and latest achievement in chat,
+  `/oa version`, and a launcher for Titan Panel and other data-broker bars.
+- The Statistics page shows the next achievement each statistic leads to (click to open it).
 - `/oa quests` lists the attunement and holiday quest ids with their names, to check them.
 - Version check: you're told once when a guildmate has a newer OpenAchievement, and the addon
   remembers which guildmates have it.
