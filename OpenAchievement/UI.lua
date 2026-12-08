@@ -803,8 +803,57 @@ end)
 -------------------------------------------------------------------------------
 -- Pages
 -------------------------------------------------------------------------------
+-- First run: a short welcome at the top of my summary until dismissed.
+local WELCOME_H = 112
+local AcquireWelcome = Pool(function()
+    local w = CreateFrame("Frame", nil, content, "BackdropTemplate")
+    w:SetSize(CW, WELCOME_H)
+    w:SetBackdrop(BACKDROP)
+    w:SetBackdropColor(unpack(C.bgCard))
+    w:SetBackdropBorderColor(A.r, A.g, A.b, 0.7)
+    local icon = w:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(48, 48)
+    icon:SetPoint("TOPLEFT", 12, -12)
+    icon:SetTexture(OA_ICON)
+    w.title = w:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    w.title:SetPoint("TOPLEFT", 72, -12)
+    w.title:SetTextColor(A.r, A.g, A.b)
+    w.title:SetText("Welcome to OpenAchievement")
+    w.body = w:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    w.body:SetPoint("TOPLEFT", 72, -34)
+    w.body:SetPoint("RIGHT", -12, 0)
+    w.body:SetJustifyH("LEFT")
+    w.body:SetSpacing(2)
+    local ok = Button(w, "Got it", 90, 22)
+    ok:SetPoint("BOTTOMRIGHT", -10, 8)
+    ok:SetScript("OnClick", function()
+        OA.db.settings.welcomed = true
+        OA.UI_Refresh()
+    end)
+    local opts = Button(w, "Options", 90, 22)
+    opts:SetPoint("RIGHT", ok, "LEFT", -6, 0)
+    opts:SetScript("OnClick", function() if OA.OpenOptions then OA.OpenOptions() end end)
+    return w
+end)
+
+local function DrawWelcome(y)
+    local w = AcquireWelcome()
+    w:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+    local total = OA.AddonUserCount and OA.AddonUserCount() or 0
+    local who = total > 0
+        and ("%d guildmate%s already ha%s it, so their achievements show up here as they sync."):format(
+            total, total == 1 and "" or "s", total == 1 and "s" or "ve")
+        or "Nobody else in your guild has been seen with it yet: tell your guildmates!"
+    w.body:SetText("Achievements you've already done are being picked up from the game, quietly. " ..
+        "New ones pop up and go to guild chat (you can turn that off in Options). " .. who)
+    return y + WELCOME_H + 10
+end
+
 local function DrawSummary(name, isMe)
     local y = 4
+    if isMe and OA.db and OA.db.settings and not OA.db.settings.welcomed then
+        y = DrawWelcome(y)
+    end
     y = SectionHeader("Recent Achievements", y)
     local recent = OA.RecentFor(name, 4)
     if #recent == 0 then

@@ -13,6 +13,7 @@
   new achievement, `/oa report` to post your points and latest achievement in chat,
   `/oa version`, and a launcher for Titan Panel and other data-broker bars.
 - The Statistics page shows the next achievement each statistic leads to (click to open it).
+- A welcome card on first run, with how many guildmates already have the addon.
 - `/oa quests` lists the attunement and holiday quest ids with their names, to check them.
 - Version check: you're told once when a guildmate has a newer OpenAchievement, and the addon
   remembers which guildmates have it.

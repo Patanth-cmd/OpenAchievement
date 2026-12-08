@@ -33,13 +33,18 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
   exploration achievements. In Legacy Forever, tick **Quests** and **Areas** under "What counts".
 
 ## What's in it
-- **About 190 achievements** across Leveling, Loyalty, Wealth, Professions, Quests, Adventure, Raids,
-  PvP, Reputation, Collections, Exploration and Dungeons.
+- **Over 220 achievements** across Leveling, Loyalty, Wealth, Professions, Quests, Adventure, Raids,
+  PvP, Reputation, Collections, Exploration, Feats, Holidays and Dungeons: raid attunements, low-death
+  survival runs, secret mishaps, Grand Feats made of other achievements, and the Feast of Winter Veil.
 - **Legacy Challenges**: WoW: Forever's own Legacy challenges, folded in without doubling up. Challenges
   the addon already covers link to the matching category.
 - **Progress you already have counts.** Levels, gold, kills, quests and explored areas from before you
   installed are picked up, but unlock quietly, so they don't flood the guild feed.
 - **Guild Feed** (an IRC-style chat window), **Leaderboard**, **Statistics** and **Recruitment** pages.
+- **Guild extras**: a weekly guild goal, "Almost There" (your closest achievements), who in the guild
+  still needs a raid or attunement, what you have in common with a guildmate, titles by points, and
+  guildmates' points in their unit tooltips.
+- **Version check**: you're told when a guildmate has a newer version.
 - **Achievement tracker** on screen (up to 5), search and filters, unlock pop-ups and guild chat
   announcements (can be turned off).
 - **Chat links**: `[OA: Achievement Name]` turns into a clickable link for guildmates with the addon.
@@ -56,7 +61,11 @@ Each guild's data is kept separate and only shared over the guild addon channel.
 | `/oa recruit [name]` | Open the recruitment page, or log a recruit |
 | `/oa list` | List every achievement and its id |
 | `/oa debug` | Show what the addon reads for you |
-| `/oa announce` / `toast` / `minimap` | Toggle guild announcements, pop-ups, the minimap button |
+| `/oa options` | Open the options (also under Esc > Options > AddOns) |
+| `/oa report [channel]` | Post your points and latest achievement (guild by default) |
+| `/oa version` | Your version, and how many guildmates have the addon |
+| `/oa quests` | List the attunement and holiday quest ids with their names |
+| `/oa announce` / `toast` / `screenshot` / `minimap` | Toggle guild announcements, pop-ups, screenshots, the minimap button |
 | `/oa sync` | Ask online guildmates for their achievements |
 
 ## For guild leaders
@@ -67,7 +76,7 @@ runs the same files.
 ## Repository layout
 - `OpenAchievement/`: the addon itself (this is what goes in `Interface\AddOns`)
 - `branding/`: logo, icon, banner and social-preview images
-- `tests/`: Lua 5.1 compile and load checks (need Python with `lupa`)
+- `tests/`: Lua 5.1 compile, load, page-drawing and behaviour tests (need Python with `lupa`)
 
 ## License
 [MIT](LICENSE)
