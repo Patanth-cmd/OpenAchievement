@@ -9,7 +9,8 @@
 - Much less addon traffic: new unlocks are sent packed together, sending is paced safely by
   size (through ChatThrottleLib when another addon has it), and messages the game turns away
   as too fast are retried instead of lost. A first login sends about a tenth of the messages.
-- Saved data only keeps real achievement ids from guildmates.
+- Saved data only keeps real achievement ids and real dates from guildmates, and a malformed
+  message from another player can no longer cause a Lua error.
 - Recruitment: members can log only their own recruits, only players who are in the guild,
   and can't override another member's entry or one an officer removed. `/oa recruit` with an
   empty name no longer causes a Lua error.

@@ -254,6 +254,26 @@ ctl = lua(r'''function(OA)
 end''')(OA)
 check(f"ChatThrottleLib is used when present ({ctl})", ctl == "NORMAL:H,BULK:M;x direct=0")
 
+# ---------------------------------------------------------------- 3. hostile input
+OA.Send = lua("function() end")
+incoming = lua(r'''function(OA, text)
+  local ok, err = pcall(OA._OnAddonMessage, OA.PREFIX, text, "GUILD", "Al Jones")
+  return ok and "ok" or tostring(err)
+end''')
+stored = lua(r'''function(id) local m = GD.members["Al Jones"]; local r = m and m[id]; return r and r.t or "none" end''')
+T = 1765000000
+for label, t in [("negative", "-5"), ("infinite", "inf"), ("huge", "1e300"), ("fractional", f"{T}.5"),
+                 ("far future", str(T + 10 * 86400)), ("before 2005", "1000"), ("not a number", "abc")]:
+    r = incoming(OA, f"M;lvl25,{t},,,,")
+    check(f"{label} time refused ({r}, stored {stored('lvl25')})", r == "ok" and stored("lvl25") == "none")
+r = incoming(OA, f"M;lvl25,{T-100},,,,")
+check(f"a normal time is still accepted ({stored('lvl25')})", stored("lvl25") == T - 100)
+bad_id = incoming(OA, f"M;lvl|cff,{T-100},,,,")
+check("an id with odd characters is refused", stored("lvl|cff") == "none")
+for junk in ["M", "M;", "M;;;;", "M;,,,,,", "Y", "Y;;", "C", "C;,,,,,,", "C;x,y,z,w,v,u,t", "H;new;x", ";;;", "Z;1;2", "M;" + "x" * 300]:
+    r = incoming(OA, junk)
+    check(f"junk message {junk[:20]!r} causes no error ({r})", r == "ok")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)

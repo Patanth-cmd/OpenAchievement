@@ -337,12 +337,19 @@ end
 
 -- Older versions let officers grant and revoke achievements. Revoked ones are dropped;
 -- granted ones are kept, marked as catch-up (they weren't seen being earned).
+-- A real earned-at time: a whole number of seconds from 2005 to a day from now. Anything else
+-- (from a broken or tampered client) would make date() fail and break tooltips and the feed.
+function OA.ValidTime(t)
+    return type(t) == "number" and t == t and t >= 1100000000 and t <= GetServerTime() + 86400
+        and t == math.floor(t)
+end
+
 local function CleanRecords()
     for _, c in pairs(OA.db.chars or {}) do c.bossKills = nil end -- the game's statistics count these now
     for _, gd in pairs(OA.db.guilds or {}) do
         for _, m in pairs(gd.members or {}) do
             for id, rec in pairs(m) do
-                if type(rec) ~= "table" or not rec.t or (rec.r and rec.r >= rec.t) then
+                if type(rec) ~= "table" or not OA.ValidTime(rec.t) or (rec.r and rec.r >= rec.t) then
                     m[id] = nil
                 else
                     if rec.by then rec.old = true; rec.dated = nil end
@@ -628,13 +635,17 @@ end
 
 -- id, earnedAt, old, dated. Records from older versions: a revoked one is skipped (no
 -- time), a granted one counts as catch-up.
+-- Anything malformed comes back with no time, which MergeRecord ignores.
 local function DecodeRec(s)
     local f = Split(s, ",")
+    local id = f[1]
+    if type(id) ~= "string" or #id > 32 or not id:match("^[%w_]+$") then return nil end
     local t = tonumber(f[2])
+    if not OA.ValidTime(t) then return id, nil end
     local r = tonumber(f[4])
-    if r and t and r >= t then t = nil end
+    if r and r >= t then t = nil end
     local granted = f[3] ~= nil and f[3] ~= ""
-    return f[1], t, f[5] == "1" or granted, f[6] == "1" and not granted
+    return id, t, f[5] == "1" or granted, f[6] == "1" and not granted
 end
 
 -- My records that changed and haven't been shared yet. New unlocks are collected for a
@@ -762,14 +773,18 @@ handlers.C = function(sender, parts)
     if OA.ReceiveRecruits then OA.ReceiveRecruits(sender, parts) end
 end
 
+-- Messages come from other people's clients, whatever version or state they're in: a
+-- malformed one must never throw an error on this screen, so each is handled under pcall
+-- and simply ignored if anything goes wrong.
 local function OnAddonMessage(prefix, text, channel, sender)
-    if prefix ~= OA.PREFIX or channel ~= "GUILD" then return end
+    if prefix ~= OA.PREFIX or channel ~= "GUILD" or type(text) ~= "string" or #text > 255 then return end
     sender = OA.FullName(sender)
     if not sender or sender == OA.Me() or not OA.GuildData() then return end
     local parts = Split(text, ";")
     local handler = handlers[parts[1]]
-    if handler then handler(sender, parts) end
+    if handler then pcall(handler, sender, parts) end
 end
+OA._OnAddonMessage = OnAddonMessage -- for tests
 
 -------------------------------------------------------------------------------
 -- Earning
