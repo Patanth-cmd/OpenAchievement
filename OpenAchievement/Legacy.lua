@@ -349,8 +349,9 @@ function OA.InitLegacy(tries)
     if after > before then
         OA.Print(("You unlocked %d achievements from your Legacy progress! Type /oa to see them."):format(after - before))
     end
-    -- Share the new ones (the guild already has everything else from the login sync).
-    OA.SendMyRecords(true)
+    -- Share just the new ones, packed together (the guild already has everything else from
+    -- the login sync).
+    OA.FlushRecords()
 end
 
 -- What the addon found, for /oa debug.

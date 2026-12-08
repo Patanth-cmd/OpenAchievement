@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.2 (unreleased)
+- Achievement rows: the progress bar no longer covers the description.
+- Side menu: "Legacy Challenges" is now "Challenges" (under the Legacy heading), and long labels
+  no longer run into the status dot. Cleaner logo nameplate.
+- Zone quest and exploration count achievements finished before installing no longer get
+  announced as new when Questie or Legacy Forever finish loading after login.
+- Much less addon traffic: new unlocks are sent packed together, sending is paced safely by
+  size (through ChatThrottleLib when another addon has it), and messages the game turns away
+  as too fast are retried instead of lost. A first login sends about a tenth of the messages.
+- Saved data only keeps real achievement ids from guildmates.
+- Recruitment: members can log only their own recruits, only players who are in the guild,
+  and can't override another member's entry or one an officer removed. `/oa recruit` with an
+  empty name no longer causes a Lua error.
+
 ## 0.1.1 (2026-12-08)
 - Fixed the download package so CurseForge and addon managers find the addon's .toc file.
 

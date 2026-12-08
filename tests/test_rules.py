@@ -21,7 +21,8 @@ local function new() return setmetatable({}, stubmt) end
 stubmt.__index = function(t, k) local v = new(); rawset(t, k, v); return v end
 stubmt.__call = function() return new() end
 GetBuildInfo = function() return "1.60.1", "70888", "Dec 2026", 16001 end
-GetTime = function() return 100 end
+CLOCK = 100
+GetTime = function() return CLOCK end
 NOW = 1765000000
 GetServerTime = function() return NOW end
 time = os.time; date = os.date
@@ -29,7 +30,19 @@ wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 tinsert = table.insert
 hooksecurefunc = function() end
 TIMERS = {}
-C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+C_Timer = { After = function(delay, fn) TIMERS[#TIMERS + 1] = { at = CLOCK + (delay or 0), fn = fn } end }
+-- Run timers in time order up to time t (the clock moves with them).
+function ADVANCE(t)
+  while true do
+    local best, bi
+    for i, tm in ipairs(TIMERS) do if tm.at <= t and (not best or tm.at < best.at) then best, bi = tm, i end end
+    if not best then break end
+    table.remove(TIMERS, bi)
+    if best.at > CLOCK then CLOCK = best.at end
+    best.fn()
+  end
+  if t > CLOCK then CLOCK = t end
+end
 C_Map = { GetMapInfo = function(id) return { name = "Map" .. id } end }
 CreateFrame = function() return new() end
 ChatFrame_AddMessageEventFilter = function() end
@@ -67,6 +80,7 @@ setup = rt.eval(r'''function(OA)
   OA.RequestRoster = function() end
   OA.FireUpdate = function() end
   OA.QueueCheck = function() end
+  OA._realSend = OA.Send
   OA.Send = function() end
   OA.Print = function(...)
     local out = {}
@@ -130,7 +144,7 @@ check("real id still stored after Legacy loads", merge(OA, "lvl20"))
 recv = lua(r'''function(OA, sender, line) OA.ReceiveRecruits(sender, { "C", line }) end''')
 entry = lua(r'''function(name) local e = GD.recruits[name]; if not e then return "none" end
   return tostring(e.by) .. (e.x and " removed" or "") end''')
-runTimers = lua(r'''function() local t = TIMERS; TIMERS = {}; for _, f in ipairs(t) do f() end; return #t end''')
+runTimers = lua(r'''function() local n = #TIMERS; ADVANCE(CLOCK + 3600); return n end''')
 T = 1765000000
 
 recv(OA, "Al Jones", f"Bob Smith,Al Jones,{T-100},WARRIOR,10,{T-100},")
@@ -163,6 +177,82 @@ slash(OA, "Nobody Real")
 check("member can't hand-log a name that isn't in the guild", entry("Nobody Real") == "none")
 slash(OA, "Al Jones")
 check("member can hand-log a real guildmate", entry("Al Jones") == "Me Self")
+
+# ---------------------------------------------------------------- 2. sending
+sendsetup = lua(r'''function(OA)
+  SENT, SENTAT, RESULTS = {}, {}, {}
+  TIMERS = {}
+  ChatThrottleLib = nil
+  C_ChatInfo = { SendAddonMessage = function(prefix, m, chan)
+    local r = table.remove(RESULTS, 1) or 0
+    if r == 0 then SENT[#SENT + 1] = m; SENTAT[#SENTAT + 1] = CLOCK end
+    return r
+  end }
+  OA.Send = OA._realSend
+end''')
+
+# a) A first-install catch-up: 120 quiet unlocks must not mean 120 messages.
+sendsetup(OA)
+burst = lua(r'''function(OA)
+  GD.members["Me Self"] = {}
+  local n = 0
+  for _, def in ipairs(OA.ACHIEVEMENTS) do
+    if n >= 120 then break end
+    OA.Award(def.id, true); n = n + 1
+  end
+  ADVANCE(CLOCK + 600)
+  local longest = 0
+  for _, m in ipairs(SENT) do if #m > longest then longest = #m end end
+  return n .. " unlocks -> " .. #SENT .. " messages, longest " .. longest .. " bytes"
+end''')(OA)
+nmsg = int(burst.split("-> ")[1].split(" ")[0]); longest = int(burst.split("longest ")[1].split(" ")[0])
+check(f"catch-up unlocks are packed together ({burst})", 0 < nmsg <= 15 and longest <= 255)
+
+# b) Pacing: 40 full-size messages never go faster than the byte budget.
+sendsetup(OA)
+pace = lua(r'''function(OA)
+  local t0 = CLOCK
+  for i = 1, 40 do OA.Send("M" .. string.rep("x", 249)) end
+  ADVANCE(CLOCK + 600)
+  local worst = 0
+  for i, at in ipairs(SENTAT) do
+    local over = i * (250 + 40) - (1500 + (at - t0) * 600)
+    if over > worst then worst = over end
+  end
+  return #SENT .. "/40 sent over " .. string.format("%.1f", SENTAT[#SENTAT] - t0) .. "s, overshoot " .. math.floor(worst)
+end''')(OA)
+check(f"sending is paced by bytes per second ({pace})", pace.startswith("40/40") and pace.endswith("overshoot 0"))
+
+# c) A message the game refuses as throttled is tried again, not lost.
+sendsetup(OA)
+retry = lua(r'''function(OA)
+  RESULTS = { 3, 3, 0 }
+  OA.Send("H")
+  ADVANCE(CLOCK + 60)
+  return #SENT
+end''')(OA)
+check(f"throttled message is retried and delivered (delivered {retry})", retry == 1)
+
+# d) A message refused for another reason is dropped, and doesn't block the rest.
+sendsetup(OA)
+drop = lua(r'''function(OA)
+  RESULTS = { 9 }
+  OA.Send("bad"); OA.Send("good")
+  ADVANCE(CLOCK + 60)
+  return table.concat(SENT, ",")
+end''')(OA)
+check(f"refused message is dropped, the next still goes ({drop})", drop == "good")
+
+# e) With ChatThrottleLib loaded, messages go through it (shared budget with other addons).
+sendsetup(OA)
+ctl = lua(r'''function(OA)
+  local got = {}
+  ChatThrottleLib = { SendAddonMessage = function(self, prio, prefix, m, chan) got[#got + 1] = prio .. ":" .. m end }
+  OA.Send("H", "NORMAL"); OA.Send("M;x")
+  ChatThrottleLib = nil
+  return table.concat(got, ",") .. " direct=" .. #SENT
+end''')(OA)
+check(f"ChatThrottleLib is used when present ({ctl})", ctl == "NORMAL:H,BULK:M;x direct=0")
 
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

@@ -567,17 +567,49 @@ end
 --   rec = id,earnedAt,,,old,dated   (old = "1" catch-up progress, dated = "1" the game's date;
 --         the two empty fields were officer grants/revokes in older versions)
 -------------------------------------------------------------------------------
+-- Sending too much too fast gets a player disconnected, and the game may also drop addon
+-- messages that come too quickly. So messages go out paced by size, the way ChatThrottleLib
+-- does it - and through ChatThrottleLib itself when another addon (Questie, for one) has
+-- loaded it, so every addon shares one budget. A message the game refuses as throttled is
+-- tried again a few times; one it refuses for any other reason is dropped.
+local CPS, BURST, OVERHEAD = 600, 1500, 40   -- bytes per second, bucket size, per-message cost
+local MAX_QUEUE, MAX_TRIES = 300, 5
 local queue, sending = {}, false
+local tokens, tokensAt = BURST, nil -- the bucket refills while idle too
+
+local THROTTLED = { [3] = true, [8] = true } -- Enum.SendAddonMessageResult throttle codes
+
 local function Pump()
-    local m = table.remove(queue, 1)
-    if not m then sending = false return end
-    C_ChatInfo.SendAddonMessage(OA.PREFIX, m, "GUILD")
-    C_Timer.After(0.3, Pump)
+    local item = queue[1]
+    if not item then sending = false return end
+    local now = GetTime()
+    tokens = math.min(BURST, tokens + (now - (tokensAt or now)) * CPS)
+    tokensAt = now
+    local cost = #item.m + OVERHEAD
+    if tokens < cost then
+        C_Timer.After((cost - tokens) / CPS + 0.05, Pump)
+        return
+    end
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, OA.PREFIX, item.m, "GUILD")
+    if ok and THROTTLED[result] and item.tries < MAX_TRIES then
+        item.tries = item.tries + 1
+        C_Timer.After(2 * item.tries, Pump) -- leave it at the front, wait, try again
+        return
+    end
+    table.remove(queue, 1)
+    tokens = tokens - cost
+    C_Timer.After(0.1, Pump)
 end
 
-function OA.Send(m)
+-- prio for ChatThrottleLib: "NORMAL" for small, time-sensitive messages, "BULK" for records.
+function OA.Send(m, prio)
     if not IsInGuild() then return end
-    queue[#queue + 1] = m
+    local ctl = rawget(_G, "ChatThrottleLib")
+    if type(ctl) == "table" and type(ctl.SendAddonMessage) == "function" then
+        if pcall(ctl.SendAddonMessage, ctl, prio or "BULK", OA.PREFIX, m, "GUILD") then return end
+    end
+    if #queue >= MAX_QUEUE then return end -- something is badly wrong; the next sync resends
+    queue[#queue + 1] = { m = m, tries = 0 }
     if not sending then
         sending = true
         Pump()
@@ -605,10 +637,16 @@ local function DecodeRec(s)
     return f[1], t, f[5] == "1" or granted, f[6] == "1" and not granted
 end
 
+-- My records that changed and haven't been shared yet. New unlocks are collected for a
+-- moment and go out packed together (a boss kill or a login catch-up can unlock many at
+-- once), instead of one message each.
+local unsent, flushPending = {}, false
+
 local function SendRecordsFor(name, header)
     local gd = OA.GuildData()
     local m = gd and gd.members[name]
     if not m then return end
+    if name == OA.Me() and header == "M" then wipe(unsent) end -- this sends them all anyway
     local buf = header
     for id, rec in pairs(m) do
         local e = EncodeRec(id, rec)
@@ -621,7 +659,36 @@ local function SendRecordsFor(name, header)
     if buf ~= header then OA.Send(buf) end
 end
 
--- force = my own login or new Legacy achievements: everything I'm in charge of (officers:
+local function FlushRecords()
+    flushPending = false
+    local gd = OA.GuildData()
+    local m = gd and OA.Me() and gd.members[OA.Me()]
+    local buf = "M"
+    for id in pairs(unsent) do
+        local rec = m and m[id]
+        if rec then
+            local e = EncodeRec(id, rec)
+            if #buf + 1 + #e > 250 then
+                OA.Send(buf)
+                buf = "M"
+            end
+            buf = buf .. ";" .. e
+        end
+    end
+    wipe(unsent)
+    if buf ~= "M" then OA.Send(buf) end
+end
+OA.FlushRecords = FlushRecords
+
+local function MarkUnsent(id)
+    unsent[id] = true
+    if not flushPending then
+        flushPending = true
+        C_Timer.After(1, FlushRecords)
+    end
+end
+
+-- force = my own login: everything I'm in charge of (officers:
 -- the whole recruitment log). Otherwise (answering someone's hello) just my own records and
 -- recruits, at most once a minute however many people log in.
 local lastFullSend = -1000
@@ -637,11 +704,11 @@ OA.SendMyRecords = SendMyRecords
 local wasEmpty, restoreAsked = false, nil
 function OA.Sync()
     if wasEmpty then
-        OA.Send("H;new")
+        OA.Send("H;new", "NORMAL")
         restoreAsked = GetTime()
         wasEmpty = false
     else
-        OA.Send("H")
+        OA.Send("H", "NORMAL")
     end
     SendMyRecords(true)
 end
@@ -757,7 +824,7 @@ function OA.Award(id, silent)
     end
     local _, newly = OA.MergeRecord(me, id, t, old, dated)
     if newly then
-        OA.Send("M;" .. EncodeRec(id, OA.GetRecord(me, id)))
+        MarkUnsent(id)
         OA.OnEarned(id, { silent = silent })
     end
 end
@@ -770,18 +837,15 @@ function OA.RebaseDates()
     local gd = OA.GuildData()
     local m = gd and gd.members[me]
     if not m then return end
-    local buf, any = "M", false
+    local changed = {}
     for id, rec in pairs(m) do
         local def = rec.old and OA.byId[id]
         local real = def and OA.TrueDate(def)
-        if real and OA.MergeRecord(me, id, real, nil, true) then
-            local e = EncodeRec(id, m[id])
-            if #buf + 1 + #e > 250 then OA.Send(buf); buf = "M" end
-            buf = buf .. ";" .. e
-            any = true
-        end
+        if real then changed[#changed + 1] = { id, real } end
     end
-    if any then OA.Send(buf) end
+    for _, c in ipairs(changed) do -- (not while walking m: merging replaces its entries)
+        if OA.MergeRecord(me, c[1], c[2], nil, true) then MarkUnsent(c[1]) end
+    end
 end
 
 -------------------------------------------------------------------------------
