@@ -2,7 +2,7 @@
 ## Title: |cffffc738OpenAchievement|r
 ## Notes: Retail-style achievements for your guild, shared with your guildmates. Type /oa to open, /oa feed for the guild chat feed.
 ## Author: Patanth-cmd
-## Version: 0.1.1
+## Version: 0.1.2
 ## SavedVariables: OpenAchievementDB
 ## OptionalDeps: LegacyForever, Questie, QuestieDB
 ## IconTexture: Interface\AddOns\OpenAchievement\Media\Icon
