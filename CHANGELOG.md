@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.1 (2026-12-08)
+- Fixed the download package so CurseForge and addon managers find the addon's .toc file.
+
 ## 0.1.0 (2026-12-08)
 First build, renamed the addon to OpenAchievement addon.
 
