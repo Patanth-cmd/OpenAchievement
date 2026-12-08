@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: |cffffc738OpenAchievement|r
+## Notes: Retail-style achievements for your guild, shared with your guildmates. Type /oa to open, /oa feed for the guild chat feed.
+## Author: Patanth-cmd
+## Version: 0.1.0
+## SavedVariables: OpenAchievementDB
+## OptionalDeps: LegacyForever, Questie, QuestieDB
+## IconTexture: Interface\AddOns\OpenAchievement\Media\Icon
+## AddonCompartmentFunc: OpenAchievement_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: OpenAchievement_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: OpenAchievement_OnCompartmentLeave
+
+Achievements.lua
+Core.lua
+Legacy.lua
+Zones.lua
+Recruitment.lua
+UI.lua
+ChatLinks.lua
+MinimapButton.lua

@@ -1,0 +1,1296 @@
+local ADDON, OA = ...
+OpenAchievement = OA
+
+OA.PREFIX = "OPENACH"
+OA.COLOR = "|cffffc738"   -- the logo's gold (UI.lua's accent)
+
+local floor, max, min = math.floor, math.max, math.min
+
+function OA.Print(...)
+    print(OA.COLOR .. "OpenAchievement:|r", ...)
+end
+
+-------------------------------------------------------------------------------
+-- Achievement index
+-------------------------------------------------------------------------------
+OA.byId = {}
+OA.byName = {}   -- for chat links, which carry the name (ChatLinks.lua)
+local function IconPath(icon)
+    if type(icon) == "number" then return icon end
+    return "Interface\\Icons\\" .. (icon or "INV_Misc_QuestionMark")
+end
+for i, def in ipairs(OA.ACHIEVEMENTS) do
+    def.order = i
+    def.iconPath = IconPath(def.icon)
+    if OA.byId[def.id] then
+        OA.Print("Duplicate achievement id '" .. def.id .. "' in Achievements.lua")
+    end
+    OA.byId[def.id] = def
+    OA.byName[def.name] = OA.byName[def.name] or def
+end
+
+-- Achievements made at runtime (the Legacy dungeons).
+function OA.AddAchievements(defs)
+    for _, def in ipairs(defs) do
+        if not OA.byId[def.id] then
+            OA.ACHIEVEMENTS[#OA.ACHIEVEMENTS + 1] = def
+            def.order = #OA.ACHIEVEMENTS
+            def.iconPath = IconPath(def.icon)
+            OA.byId[def.id] = def
+            OA.byName[def.name] = OA.byName[def.name] or def
+        end
+    end
+    OA.achVersion = (OA.achVersion or 0) + 1
+    OA.FireUpdate()
+end
+
+-- Dungeon ids are only known once the game's Legacy data loads; keep records for them anyway.
+local function KnownId(id)
+    return OA.byId[id] ~= nil or (type(id) == "string" and (id:match("^dng%w+$") or id:match("^lgc%d+$")) ~= nil)
+end
+
+-------------------------------------------------------------------------------
+-- Names
+-------------------------------------------------------------------------------
+-- WoW: Forever (a classic-era client) gives characters a first name AND a surname, and
+-- names are unique across the region, so a character is "First Surname" with no realm.
+-- The game hands names over in several shapes, all of which must become the same key:
+--   "Patanth Mcdunderson"    guild roster, addon and chat senders
+--   "Patanth-Mcdunderson"    Blizzard's hyphen form of a surname
+--   UnitName("player")       "Patanth", "Mcdunderson" (the surname where a realm would be)
+--   "Patanth-<server>"       an internal server name (has digits: CAMWOWUS1Realm5PvE)
+-- and the client stopped giving addons the realm (GetRealmName() == ""), which left a stray
+-- "-" on names saved by older versions ("Patanth-").
+-- Everywhere else keys are the usual "Name-Realm".
+local _, _, _, tocVersion = GetBuildInfo()
+OA.IS_FOREVER = type(tocVersion) == "number" and tocVersion < 20000
+
+local function Str(v)
+    return (type(v) == "string" and v ~= "") and v or nil
+end
+
+local function RealmName()
+    local ok, norm = pcall(GetNormalizedRealmName)
+    norm = ok and Str(norm)
+    if norm then return norm end
+    local ok2, shown = pcall(GetRealmName)
+    shown = ok2 and Str(shown)
+    return shown and shown:gsub("[%s%-]", "") or ""
+end
+
+-- Not a surname: empty, our realm, or a server's internal name (surnames have no digits).
+local function IsRealmPart(s)
+    if not s or s == "" then return true end
+    if s:find("%d") then return true end
+    local realm = RealmName()
+    return realm ~= "" and (s == realm or s:gsub("%s+", "") == realm)
+end
+
+-- The one key a character is stored and compared by.
+function OA.NameKey(raw)
+    raw = Str(raw)
+    if not raw then return nil end
+    raw = raw:gsub("|Hplayer:[^|]*|h%[?([^%]|]+)%]?|h", "%1"):gsub("^%s+", ""):gsub("[%s%-]+$", "")
+    if raw == "" then return nil end
+    if OA.IS_FOREVER then
+        local first, rest = raw:match("^([^%s%-]+)[%s%-]+(.+)$")
+        if not first then return raw end
+        -- "First-Server" -> drop the server; "First Surname"/"First-Surname" -> "First Surname"
+        local surname, tail = rest:match("^(.-)%-([^%-]+)$")
+        if surname and IsRealmPart(tail) then rest = surname end
+        if IsRealmPart(rest) then return first end
+        return first .. " " .. rest:gsub("%-", " ")
+    end
+    if raw:find("-", 1, true) then return raw end
+    local realm = RealmName()
+    return realm ~= "" and (raw .. "-" .. realm) or raw
+end
+OA.FullName = OA.NameKey
+
+-- How a name is shown: Forever shows "First Surname"; elsewhere the realm is dropped.
+function OA.ShortName(name)
+    if not name then return "?" end
+    if OA.IS_FOREVER then return name end
+    return name:match("^[^-]+") or name
+end
+
+-- This character's key. UnitFullName/UnitName give the surname as their second value;
+-- it can be missing very early at login, so don't keep a surname-less answer for long.
+local myName, myNameFinal
+function OA.Me()
+    if myNameFinal then return myName end
+    local ok, name, second = pcall(UnitFullName, "player")
+    if not ok then name, second = nil, nil end
+    name, second = Str(name), Str(second)
+    if not second then
+        local okU, n, sn = pcall(UnitName, "player")
+        if okU then name, second = name or Str(n), Str(sn) end
+    end
+    if not name then return myName end
+    if OA.IS_FOREVER and second and not IsRealmPart(second) and not name:find("[%s%-]") then
+        myName = OA.NameKey(name .. " " .. second)
+        myNameFinal = true
+    else
+        myName = OA.NameKey(name)
+        -- No surname yet: settle once the game has finished logging in.
+        if not OA.IS_FOREVER or IsLoggedIn() then myNameFinal = true end
+    end
+    return myName
+end
+
+-- The guild roster's spelling of my name (matched by GUID) is the most reliable one.
+function OA.SetMe(key)
+    if not key or (myNameFinal and myName == key) then return end
+    myName, myNameFinal = key, true
+    if OA.MigrateNames and OA.db then OA.MigrateNames() end
+end
+
+-- Moves everything saved under old name keys (older versions) to the current keys.
+-- Old keys for this character without a surname ("Patanth-") are folded into Me().
+-- Runs at every login (cheap, and does nothing once the keys are right), so each alt's
+-- own surname-less entries are folded in when that alt logs in.
+local function MigrateNames()
+    local db = OA.db
+    if not db then return end
+    local me = OA.Me()
+    if not me or not IsLoggedIn() then return end
+    local myFirst = me:match("^(%S+)")
+
+    local function Key(old)
+        local k = OA.NameKey(old)
+        if k and k == myFirst then return me end
+        return k
+    end
+
+    -- The same achievement under two keys: keep the earlier one.
+    local function MergeRecs(dst, src)
+        for id, rec in pairs(src) do
+            local d = dst[id]
+            if not d or (rec.t and (not d.t or rec.t < d.t)) then dst[id] = rec end
+        end
+    end
+
+    local function Rekey(tbl, merge)
+        if type(tbl) ~= "table" then return end
+        local moves = {}
+        for k, v in pairs(tbl) do
+            local nk = type(k) == "string" and Key(k)
+            if nk and nk ~= k then moves[#moves + 1] = { k, nk, v } end
+        end
+        for _, m in ipairs(moves) do
+            tbl[m[1]] = nil
+            if tbl[m[2]] == nil then
+                tbl[m[2]] = m[3]
+            elseif merge then
+                merge(tbl[m[2]], m[3])
+            end
+        end
+    end
+
+    for _, gd in pairs(db.guilds or {}) do
+        Rekey(gd.members, MergeRecs)
+        Rekey(gd.classes)
+        Rekey(gd.recruits)
+        for _, e in pairs(gd.recruits or {}) do
+            if e.by then e.by = Key(e.by) end
+        end
+        gd.legacy = nil -- the old Legacy page's data; dungeons are achievements now
+    end
+    Rekey(db.chars, function(dst, src)
+        dst.dayCount = math.max(dst.dayCount or 0, src.dayCount or 0)
+    end)
+    OA.recVersion = (OA.recVersion or 0) + 1
+end
+OA.MigrateNames = MigrateNames
+
+-------------------------------------------------------------------------------
+-- Saved data
+--   OpenAchievementDB.guilds[guildName].members[name][achId] = { t = earnedAt, old, dated }
+--   OpenAchievementDB.guilds[guildName].classes[name] = classFile
+--   OpenAchievementDB.guilds[guildName].recruits[name] = { ... } (Recruitment.lua)
+--   OpenAchievementDB.chars[name] = { lastDay, dayCount, tracked }
+-------------------------------------------------------------------------------
+local function InitDB()
+    OpenAchievementDB = OpenAchievementDB or {}
+    local db = OpenAchievementDB
+    db.guilds = db.guilds or {}
+    db.chars = db.chars or {}
+    db.settings = db.settings or {}
+    if db.settings.announce == nil then db.settings.announce = true end
+    if db.settings.toast == nil then db.settings.toast = true end
+    if db.settings.feedShown == nil then db.settings.feedShown = true end
+    OA.db = db
+end
+
+-- Each guild's data is kept on its own, keyed by guild name AND faction, so two different
+-- guilds with the same name never mix. (The guild addon channel itself only ever reaches
+-- your own guild, so nothing is sent to or taken from anyone else.)
+-- Data saved by older versions under the bare guild name moves to the new key.
+local guildKey, guildKeyFor
+function OA.GuildKey()
+    local g = IsInGuild() and GetGuildInfo("player")
+    if not g or g == "" then return nil end
+    if guildKeyFor ~= g then
+        local faction = UnitFactionGroup("player")
+        if not faction then return nil end
+        guildKeyFor, guildKey = g, g .. " - " .. faction
+    end
+    return guildKey
+end
+
+function OA.GuildData()
+    if not OA.db then return nil end
+    local key = OA.GuildKey()
+    if not key then return nil end
+    local guilds = OA.db.guilds
+    local gd = guilds[key]
+    if not gd then
+        gd = guilds[guildKeyFor] or { members = {} }
+        guilds[guildKeyFor] = nil
+        guilds[key] = gd
+    end
+    return gd
+end
+
+local noChar = {} -- stands in until my name is known (never saved)
+function OA.CharData()
+    local me = OA.Me()
+    if not me or not OA.db then return noChar end
+    local c = OA.db.chars[me]
+    if not c then
+        c = { dayCount = 0 }
+        OA.db.chars[me] = c
+    end
+    return c
+end
+
+function OA.GetRecord(name, id)
+    local gd = OA.GuildData()
+    local m = gd and gd.members[name]
+    return m and m[id]
+end
+
+-- A record is { t = earnedAt, old = true?, dated = true? }. Achievements are only ever
+-- earned by playing: nobody can grant or remove them.
+function OA.IsEarnedRec(rec)
+    return rec ~= nil and rec.t ~= nil
+end
+
+-- How much an earned time can be trusted:
+--   3 dated  the game's own date for it (a Legacy challenge's completion date)
+--   2 live   seen happening with the addon running
+--   1 old    unlocked while catching up on progress from before the addon, with no date
+--            from the game, so the time is just "when the addon noticed". Not shown in the feed.
+local function Trust(dated, old)
+    return dated and 3 or (old and 1 or 2)
+end
+
+-- Bumped whenever any record changes, so pages can cache what they build from records.
+OA.recVersion = 0
+
+-- Merges one record. Every client must end up with the same answer whatever order the
+-- messages arrive in, so: a more trusted time replaces a less trusted one, and between two
+-- equally trusted times the earliest wins (it's the same event). Returns changed, newlyEarned.
+function OA.MergeRecord(name, id, t, old, dated)
+    if not name or not t or not KnownId(id) then return false end
+    local gd = OA.GuildData()
+    if not gd then return false end
+    local m = gd.members[name]
+    if not m then
+        m = {}
+        gd.members[name] = m
+    end
+    local rec = m[id]
+    local was = rec ~= nil
+    local take
+    if not rec then
+        take = true
+    else
+        local cur, inc = Trust(rec.dated, rec.old), Trust(dated, old)
+        if inc ~= cur then
+            take = inc > cur
+        else
+            take = t < rec.t
+        end
+    end
+    if not take then return false end
+    if rec and rec.t == t and rec.old == (old or nil) and rec.dated == (dated or nil) then return false end
+    m[id] = { t = t, old = old or nil, dated = dated or nil }
+    OA.recVersion = OA.recVersion + 1
+    OA.FireUpdate()
+    return true, not was
+end
+
+-- Older versions let officers grant and revoke achievements. Revoked ones are dropped;
+-- granted ones are kept, marked as catch-up (they weren't seen being earned).
+local function CleanRecords()
+    for _, c in pairs(OA.db.chars or {}) do c.bossKills = nil end -- the game's statistics count these now
+    for _, gd in pairs(OA.db.guilds or {}) do
+        for _, m in pairs(gd.members or {}) do
+            for id, rec in pairs(m) do
+                if type(rec) ~= "table" or not rec.t or (rec.r and rec.r >= rec.t) then
+                    m[id] = nil
+                else
+                    if rec.by then rec.old = true; rec.dated = nil end
+                    rec.by, rec.r = nil, nil
+                end
+            end
+        end
+    end
+end
+
+-- Points and count for one member, cached until a record or the achievement list changes
+-- (the leaderboard asks for every member on every redraw).
+local statsCache, statsGd, statsRec, statsAch = {}, nil, -1, -1
+function OA.MemberStats(name)
+    local gd = OA.GuildData()
+    if not gd or not name then return 0, 0 end
+    if gd ~= statsGd or OA.recVersion ~= statsRec or (OA.achVersion or 0) ~= statsAch then
+        statsGd, statsRec, statsAch = gd, OA.recVersion, OA.achVersion or 0
+        wipe(statsCache)
+    end
+    local s = statsCache[name]
+    if not s then
+        local pts, n = 0, 0
+        for id, rec in pairs(gd.members[name] or {}) do
+            local def = OA.byId[id]
+            if def and rec.t then
+                pts = pts + def.points
+                n = n + 1
+            end
+        end
+        s = { pts, n }
+        statsCache[name] = s
+    end
+    return s[1], s[2]
+end
+
+local function SortFeed(a, b)
+    if a.t ~= b.t then return a.t > b.t end
+    if a.name ~= b.name then return a.name < b.name end
+    return a.order < b.order
+end
+
+-- Everything current guild members earned, newest first: { name, id, t, order }. Undated
+-- catch-up records (progress from before someone installed the addon) are left out: they
+-- aren't news, and would bury the feed the day someone installs. The sorted list is rebuilt
+-- only when a record, the achievement list or the guild's membership changed.
+local feedCache, feedGd, feedRec, feedAch, feedRoster = {}, nil, -1, -1, -1
+function OA.GetFeed(limit)
+    local gd = OA.GuildData()
+    if not gd then return {} end
+    if gd ~= feedGd or OA.recVersion ~= feedRec or (OA.achVersion or 0) ~= feedAch or OA.rosterVersion ~= feedRoster then
+        feedGd, feedRec, feedAch, feedRoster = gd, OA.recVersion, OA.achVersion or 0, OA.rosterVersion
+        wipe(feedCache)
+        for name, m in pairs(gd.members) do
+            if OA.IsMember(name) then
+            for id, rec in pairs(m) do
+                local def = OA.byId[id]
+                if def and rec.t and not rec.old then
+                    feedCache[#feedCache + 1] = { name = name, id = id, t = rec.t, order = def.order }
+                end
+            end
+            end
+        end
+        table.sort(feedCache, SortFeed)
+    end
+    local out = {}
+    for i = 1, math.min(limit or 50, #feedCache) do out[i] = feedCache[i] end
+    return out
+end
+
+-- One member's earned achievements, newest first.
+function OA.RecentFor(name, limit)
+    local list = {}
+    local gd = OA.GuildData()
+    local m = gd and gd.members[name]
+    if not m then return list end
+    for id, rec in pairs(m) do
+        if OA.byId[id] and rec.t then
+            list[#list + 1] = { name = name, id = id, t = rec.t, order = OA.byId[id].order }
+        end
+    end
+    table.sort(list, SortFeed)
+    for i = #list, (limit or 4) + 1, -1 do list[i] = nil end
+    return list
+end
+
+-- Guild members who have an achievement, first to earn it first.
+function OA.EarnedBy(id)
+    local list = {}
+    local gd = OA.GuildData()
+    if not gd then return list end
+    for name, m in pairs(gd.members) do
+        local rec = m[id]
+        if rec and rec.t and OA.IsMember(name) then list[#list + 1] = { name = name, t = rec.t } end
+    end
+    table.sort(list, function(a, b) return a.t < b.t end)
+    return list
+end
+
+-------------------------------------------------------------------------------
+-- Membership: only people in the guild right now show up anywhere (leaderboard, feed,
+-- tooltips). Someone who leaves keeps their records in the saved data, so they come back if
+-- they rejoin. Until the roster has loaded, everyone known counts.
+-------------------------------------------------------------------------------
+OA.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+OA.rosterVersion = 0
+
+function OA.IsMember(name)
+    if name == OA.Me() then return true end
+    return not OA.rosterLoaded or OA.roster[name] ~= nil
+end
+
+-- Redraw what's on screen, at most a few times a second however many records arrive
+-- (a login sync can bring hundreds at once). Nothing is drawn while nothing is shown.
+local updatePending = false
+function OA.FireUpdate()
+    if updatePending then return end
+    updatePending = true
+    C_Timer.After(0.4, function()
+        updatePending = false
+        if OA.UI_Refresh then OA.UI_Refresh() end
+    end)
+end
+
+-------------------------------------------------------------------------------
+-- Guild roster & officer checks
+-------------------------------------------------------------------------------
+local roster = {}  -- fullName -> { rank, class, online }
+OA.roster = roster
+
+local RosterRequest = (C_GuildInfo and C_GuildInfo.GuildRoster) or GuildRoster
+function OA.RequestRoster()
+    if IsInGuild() and RosterRequest then RosterRequest() end
+end
+
+-- The roster event fires often (every online/offline change, and periodically), so the
+-- rebuild is coalesced, and the feed is only rebuilt when someone joined or left.
+function OA.RefreshRoster()
+    local n = GetNumGuildMembers()
+    if not n or n == 0 then return end -- not loaded yet: keep what we have
+    local gd = OA.GuildData()
+    if gd then gd.classes = gd.classes or {} end
+    local myGuid = UnitGUID("player")
+    local seen, changed = {}, not OA.rosterLoaded
+    for i = 1, n do
+        local name, _, rankIndex, level, _, _, _, _, online, _, classFile, _, _, _, _, _, guid = GetGuildRosterInfo(i)
+        if name then
+            local full = OA.FullName(name)
+            -- The roster spells my name the way everyone else's client will.
+            if guid and myGuid and guid == myGuid then OA.SetMe(full) end
+            local r = roster[full]
+            if not r then
+                r = {}
+                roster[full] = r
+                changed = true
+            end
+            r.rank, r.class, r.level, r.online = rankIndex, classFile, level, online
+            seen[full] = true
+            -- Remember classes, for recruits and members who are offline.
+            if gd and classFile then gd.classes[full] = classFile end
+        end
+    end
+    for name in pairs(roster) do
+        if not seen[name] then
+            roster[name] = nil
+            changed = true
+        end
+    end
+    if changed then
+        OA.rosterLoaded = true
+        OA.rosterVersion = OA.rosterVersion + 1
+    end
+    if OA.OnRosterUpdated then OA.OnRosterUpdated() end
+    OA.FireUpdate()
+end
+
+local rosterPending = false
+local function QueueRoster()
+    if rosterPending then return end
+    rosterPending = true
+    C_Timer.After(1, function()
+        rosterPending = false
+        OA.RefreshRoster()
+    end)
+end
+
+function OA.IsOfficer(name)
+    local r = roster[name]
+    return r ~= nil and r.rank <= OA.CONFIG.officerMaxRank
+end
+
+function OA.IAmOfficer()
+    local _, _, rankIndex = GetGuildInfo("player")
+    return rankIndex ~= nil and rankIndex <= OA.CONFIG.officerMaxRank
+end
+
+-- A typed name -> a roster key. "Patanth Mcdunderson" or "Patanth-Mcdunderson" match exactly;
+-- a first name alone ("Patanth") matches when only one guild member has it.
+function OA.ResolveMember(input)
+    if not input or input == "" then return nil end
+    local key = OA.NameKey(input)
+    local low = key and key:lower() or input:lower()
+    local byFirst
+    for name in pairs(roster) do
+        local l = name:lower()
+        if l == low or OA.ShortName(name):lower() == low then return name end
+        if l:match("^[^%s%-]+") == low then
+            if byFirst then byFirst = false elseif byFirst == nil then byFirst = name end
+        end
+    end
+    return byFirst or nil
+end
+
+-------------------------------------------------------------------------------
+-- Messaging (guild addon channel; the game only delivers it to guild members)
+--   H                      hello: I just logged in, please send me your records
+--   H;new                  hello from someone whose saved data is empty (reinstall, new PC)
+--   M;rec;rec...           my own records
+--   Y;target;rec;rec...    what I know about target, sent back to a "new" hello so its
+--                          history comes back. Merged quietly.
+--   C;entry;entry...       recruitment log entries (Recruitment.lua)
+--   rec = id,earnedAt,,,old,dated   (old = "1" catch-up progress, dated = "1" the game's date;
+--         the two empty fields were officer grants/revokes in older versions)
+-------------------------------------------------------------------------------
+local queue, sending = {}, false
+local function Pump()
+    local m = table.remove(queue, 1)
+    if not m then sending = false return end
+    C_ChatInfo.SendAddonMessage(OA.PREFIX, m, "GUILD")
+    C_Timer.After(0.3, Pump)
+end
+
+function OA.Send(m)
+    if not IsInGuild() then return end
+    queue[#queue + 1] = m
+    if not sending then
+        sending = true
+        Pump()
+    end
+end
+
+local function Split(s, sep)
+    local t = {}
+    for p in (s .. sep):gmatch("(.-)" .. sep) do t[#t + 1] = p end
+    return t
+end
+
+local function EncodeRec(id, rec)
+    return table.concat({ id, rec.t or "", "", "", rec.old and "1" or "", rec.dated and "1" or "" }, ",")
+end
+
+-- id, earnedAt, old, dated. Records from older versions: a revoked one is skipped (no
+-- time), a granted one counts as catch-up.
+local function DecodeRec(s)
+    local f = Split(s, ",")
+    local t = tonumber(f[2])
+    local r = tonumber(f[4])
+    if r and t and r >= t then t = nil end
+    local granted = f[3] ~= nil and f[3] ~= ""
+    return f[1], t, f[5] == "1" or granted, f[6] == "1" and not granted
+end
+
+local function SendRecordsFor(name, header)
+    local gd = OA.GuildData()
+    local m = gd and gd.members[name]
+    if not m then return end
+    local buf = header
+    for id, rec in pairs(m) do
+        local e = EncodeRec(id, rec)
+        if #buf + 1 + #e > 250 then
+            OA.Send(buf)
+            buf = header
+        end
+        buf = buf .. ";" .. e
+    end
+    if buf ~= header then OA.Send(buf) end
+end
+
+-- force = my own login or new Legacy achievements: everything I'm in charge of (officers:
+-- the whole recruitment log). Otherwise (answering someone's hello) just my own records and
+-- recruits, at most once a minute however many people log in.
+local lastFullSend = -1000
+local function SendMyRecords(force)
+    if not force and GetTime() - lastFullSend < 60 then return end
+    lastFullSend = GetTime()
+    SendRecordsFor(OA.Me(), "M")
+    if OA.SendRecruits then OA.SendRecruits(force) end
+end
+OA.SendMyRecords = SendMyRecords
+
+-- wasEmpty: my saved data had nothing for me at login, so ask the guild for my history.
+local wasEmpty, restoreAsked = false, nil
+function OA.Sync()
+    if wasEmpty then
+        OA.Send("H;new")
+        restoreAsked = GetTime()
+        wasEmpty = false
+    else
+        OA.Send("H")
+    end
+    SendMyRecords(true)
+end
+
+local handlers = {}
+
+-- Someone with empty saved data gets their history back from ONE guildmate: everyone waits
+-- a random moment, and whoever's turn comes first answers; the rest see the answer and stay
+-- quiet.
+local restoreWait = {}
+handlers.H = function(sender, parts)
+    C_Timer.After(2 + math.random() * 8, function() SendMyRecords(false) end)
+    if parts[2] == "new" then
+        local gd = OA.GuildData()
+        if gd and gd.members[sender] and next(gd.members[sender]) then
+            restoreWait[sender] = true
+            C_Timer.After(1 + math.random() * 6, function()
+                if restoreWait[sender] then
+                    restoreWait[sender] = nil
+                    SendRecordsFor(sender, "Y;" .. sender)
+                end
+            end)
+        end
+    end
+end
+
+handlers.M = function(sender, parts)
+    for i = 2, #parts do
+        local id, t, old, dated = DecodeRec(parts[i])
+        OA.MergeRecord(sender, id, t, old, dated)
+    end
+end
+
+-- Records about someone, from a guildmate. Records about ME are only taken when I asked
+-- (an empty-data hello), and never announced: they're history, not news.
+handlers.Y = function(sender, parts)
+    local target = parts[2]
+    if not target then return end
+    restoreWait[target] = nil -- someone else answered
+    if target == OA.Me() and restoreAsked and GetTime() - restoreAsked < 120 then
+        local n = 0
+        for i = 3, #parts do
+            local id, t, old, dated = DecodeRec(parts[i])
+            if OA.MergeRecord(target, id, t, old, dated) then n = n + 1 end
+        end
+        if n > 0 then OA.Print(("Restored %d of your achievements from %s."):format(n, OA.ShortName(sender))) end
+    end
+end
+
+handlers.C = function(sender, parts)
+    if OA.ReceiveRecruits then OA.ReceiveRecruits(sender, parts) end
+end
+
+local function OnAddonMessage(prefix, text, channel, sender)
+    if prefix ~= OA.PREFIX or channel ~= "GUILD" then return end
+    sender = OA.FullName(sender)
+    if not sender or sender == OA.Me() or not OA.GuildData() then return end
+    local parts = Split(text, ";")
+    local handler = handlers[parts[1]]
+    if handler then handler(sender, parts) end
+end
+
+-------------------------------------------------------------------------------
+-- Earning
+-------------------------------------------------------------------------------
+-- Guild chat gets one line per burst: a quest turn-in that finishes a zone, a zone count and
+-- a quest total at once says so in a single message, not three.
+local announceQueue = {}
+local function FlushAnnounce()
+    local list = announceQueue
+    announceQueue = {}
+    if #list == 0 or not IsInGuild() then return end
+    local pts, links = 0, {}
+    for i, def in ipairs(list) do
+        pts = pts + def.points
+        if i <= 3 then links[#links + 1] = OA.LinkText(def) end
+    end
+    local text
+    if #list == 1 then
+        text = links[1]
+    elseif #list <= 3 then
+        text = table.concat(links, ", ", 1, #links - 1) .. " and " .. links[#links]
+    else
+        text = table.concat(links, ", ") .. (" and %d more"):format(#list - 3)
+    end
+    local msg = ("I earned %s (+%d points)!"):format(text, pts)
+    if #msg > 255 then msg = ("I earned %d achievements (+%d points)!"):format(#list, pts) end
+    SendChatMessage(msg, "GUILD")
+end
+
+function OA.OnEarned(id, opts)
+    local def = OA.byId[id]
+    if not def or (opts and opts.silent) then return end
+    if OA.db.settings.toast and OA.ShowToast then OA.ShowToast(def) end
+    OA.Print(("Achievement earned: %s%s|r (+%d points)"):format(OA.COLOR, def.name, def.points))
+    if OA.db.settings.announce and IsInGuild() then
+        announceQueue[#announceQueue + 1] = def
+        if #announceQueue == 1 then C_Timer.After(1.5, FlushAnnounce) end
+    end
+end
+
+-- Award an automatic achievement to myself. silent = catching up on progress from before
+-- the addon was installed: use the game's own date for it when there is one (Legacy.lua),
+-- else mark it "old" (its date is just when the addon noticed).
+function OA.Award(id, silent)
+    local me = OA.Me()
+    if OA.GetRecord(me, id) then return end
+    local t, old, dated = GetServerTime(), nil, nil
+    if silent then
+        local def = OA.byId[id]
+        local real = def and OA.TrueDate and OA.TrueDate(def)
+        if real then t, dated = real, true else old = true end
+    end
+    local _, newly = OA.MergeRecord(me, id, t, old, dated)
+    if newly then
+        OA.Send("M;" .. EncodeRec(id, OA.GetRecord(me, id)))
+        OA.OnEarned(id, { silent = silent })
+    end
+end
+
+-- Give my caught-up achievements the game's own date where it has one, so they show when
+-- they really happened. Only "old" records: a live one already has its exact time.
+function OA.RebaseDates()
+    if not OA.TrueDate then return end
+    local me = OA.Me()
+    local gd = OA.GuildData()
+    local m = gd and gd.members[me]
+    if not m then return end
+    local buf, any = "M", false
+    for id, rec in pairs(m) do
+        local def = rec.old and OA.byId[id]
+        local real = def and OA.TrueDate(def)
+        if real and OA.MergeRecord(me, id, real, nil, true) then
+            local e = EncodeRec(id, m[id])
+            if #buf + 1 + #e > 250 then OA.Send(buf); buf = "M" end
+            buf = buf .. ";" .. e
+            any = true
+        end
+    end
+    if any then OA.Send(buf) end
+end
+
+-------------------------------------------------------------------------------
+-- Automatic tracking
+--
+-- Reading game state (skills, statistics, collections) is the expensive part, and a check
+-- looks at every achievement. So each value is read at most once per check: GetTime() is
+-- the same for everything done in one frame, and that's what the cache is keyed on.
+-------------------------------------------------------------------------------
+local started = false -- set once the guild is known (Start, below)
+
+local memo, memoAt = {}, -1
+local function Memo(key, fn, ...)
+    local now = GetTime()
+    if now ~= memoAt then
+        memoAt = now
+        wipe(memo)
+    end
+    local v = memo[key]
+    if v == nil then
+        v = fn(...)
+        memo[key] = v
+    end
+    return v
+end
+
+-- Profession skill, read the way WoW: Forever reports it. Forever's crafting skill lines
+-- (2937...) belong to the classic parent professions that GetProfessions reports.
+local SKILL_PARENT = { [2937] = 171, [2938] = 164, [2940] = 333, [2941] = 202, [2945] = 165, [2948] = 197 }
+
+-- { byLine = { [skillLine] = rank }, byName = { [name] = rank } } for every profession known.
+local function ReadProfessions()
+    local byLine, byName = {}, {}
+    if GetProfessions and GetProfessionInfo then
+        local list = { GetProfessions() }
+        for i = 1, select("#", GetProfessions()) do
+            if list[i] then
+                local ok, name, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, list[i])
+                rank = ok and tonumber(rank)
+                if rank then
+                    if tonumber(skillLine) then byLine[skillLine] = rank end
+                    if name then byName[name] = math.max(byName[name] or 0, rank) end
+                end
+            end
+        end
+    end
+    if GetNumSkillLines and GetSkillLineInfo then -- older clients
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, _, rank = GetSkillLineInfo(i)
+            if name and not isHeader and rank then byName[name] = math.max(byName[name] or 0, rank) end
+        end
+    end
+    return { byLine = byLine, byName = byName }
+end
+local function Professions() return Memo("prof", ReadProfessions) end
+
+local function ReadSkillByLine(line)
+    local p = Professions()
+    local v = p.byLine[line] or (SKILL_PARENT[line] and p.byLine[SKILL_PARENT[line]]) or 0
+    local fn = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
+    if fn then
+        local ok, info = pcall(fn, line)
+        local lvl = ok and type(info) == "table" and tonumber(info.skillLevel)
+        if lvl and lvl > v then v = lvl end
+    end
+    return v
+end
+function OA.SkillByLine(line) return Memo("line" .. line, ReadSkillByLine, line) end
+
+-- A profession's skill by its English name ("Cooking"), in case a client numbers it differently.
+function OA.SkillByName(name)
+    return name and Professions().byName[name] or 0
+end
+
+local function Skill(def)
+    return math.max(def.skillLine and OA.SkillByLine(def.skillLine) or 0, OA.SkillByName(def.skillName))
+end
+OA.Skill = Skill
+
+-------------------------------------------------------------------------------
+-- Game statistics (the Statistics tab's numbers). WoW: Forever keeps many of them:
+-- quests, kills, deaths, battlegrounds, boss kills, gold, mounts and pets owned...
+-- They come back as text ("1,234", "--"); money ones as copper or a coin string.
+-------------------------------------------------------------------------------
+local function ReadMoneyStat(id)
+    if not GetStatistic then return 0 end
+    local ok, val = pcall(GetStatistic, id)
+    if not ok then return 0 end
+    if type(val) == "number" then return math.floor(val / 10000) end
+    if type(val) ~= "string" or val == "" or val == "--" then return 0 end
+    local gold = val:match("([%d,%.]+)%s*|T[^|]*GoldIcon")
+    if gold then return tonumber((gold:gsub("[,%.]", ""))) or 0 end
+    if val:find("|T", 1, true) then return 0 end
+    local copper = tonumber((val:gsub("[,%.%s]", "")))
+    return copper and math.floor(copper / 10000) or 0
+end
+
+local function ReadStat(id)
+    if not GetStatistic then return 0 end
+    local ok, val = pcall(GetStatistic, id)
+    if not ok then return 0 end
+    if type(val) == "number" then return val end
+    if type(val) ~= "string" or val == "" or val == "--" then return 0 end
+    if val:find("|T", 1, true) then return ReadMoneyStat(id) end
+    return tonumber((val:gsub("[,%.%s]", ""))) or 0
+end
+
+-- One statistic, or the sum of a list of them.
+function OA.Stat(id)
+    if type(id) == "table" then
+        local sum = 0
+        for _, one in ipairs(id) do sum = sum + Memo(one, ReadStat, one) end
+        return sum
+    end
+    return Memo(id, ReadStat, id)
+end
+
+-- A gold statistic, in whole gold.
+function OA.MoneyStat(id)
+    return Memo("g" .. id, ReadMoneyStat, id)
+end
+
+local STAT_MOUNTS, STAT_PETS, STAT_MOST_GOLD = 339, 338, 334
+
+-- Mounts and pets: WoW: Forever counts them in its statistics ("Mounts owned", "Vanity pets
+-- owned"). Other clients: the old companion list.
+local function Companions(kind)
+    if not GetNumCompanions then return 0 end
+    local ok, n = pcall(GetNumCompanions, kind)
+    return ok and tonumber(n) or 0
+end
+function OA.MountCount()
+    local n = OA.Stat(STAT_MOUNTS)
+    return n > 0 and n or Memo("cm", Companions, "MOUNT")
+end
+function OA.PetCount()
+    local n = OA.Stat(STAT_PETS)
+    return n > 0 and n or Memo("cp", Companions, "CRITTER")
+end
+
+-------------------------------------------------------------------------------
+-- Gold that came in and went out, over the character's life. The game's "Total gold
+-- acquired" statistic covers everything before the addon; on top of that every change in
+-- my money is added up as it happens (in: loot, quests, sales, mail; out: everything else).
+-------------------------------------------------------------------------------
+local STAT_GOLD_ACQUIRED = 328
+
+function OA.TrackMoney()
+    if not OA.Me() then return end
+    local c = OA.CharData()
+    local now = GetMoney()
+    if c.goldIn == nil then
+        -- First time: I've had at least as much as I've ever held.
+        c.goldIn = math.max(now, OA.MoneyStat(STAT_MOST_GOLD) * 10000)
+        c.goldOut = 0
+    elseif c.lastMoney then
+        local d = now - c.lastMoney
+        if d > 0 then c.goldIn = c.goldIn + d else c.goldOut = (c.goldOut or 0) - d end
+    end
+    c.lastMoney = now
+end
+
+function OA.GoldAcquired()
+    return math.max(floor((OA.CharData().goldIn or 0) / 10000), OA.MoneyStat(STAT_GOLD_ACQUIRED))
+end
+
+-- Without a record of every purchase, what came in but isn't in my bags any more is what I spent.
+function OA.GoldSpent()
+    local fromStat = OA.MoneyStat(STAT_GOLD_ACQUIRED)
+    fromStat = fromStat > 0 and math.max(0, fromStat - floor(GetMoney() / 10000)) or 0
+    return math.max(floor((OA.CharData().goldOut or 0) / 10000), fromStat)
+end
+
+-------------------------------------------------------------------------------
+-- PvP and reputation
+-------------------------------------------------------------------------------
+local function ReadHK()
+    local n = 0
+    if GetPVPLifetimeStats then
+        local ok, hk = pcall(GetPVPLifetimeStats)
+        n = ok and tonumber(hk) or 0
+    end
+    return math.max(n, ReadStat(588)) -- 588: the "Honorable kills" statistic
+end
+function OA.HonorableKills() return Memo("hk", ReadHK) end
+
+-- Every classic faction (so collapsed headers in the reputation panel don't hide any),
+-- plus whatever else the panel lists (Forever's own factions).
+local FACTIONS = {
+    72, 47, 69, 54, 730, 890, 509, 76, 81, 68, 530, 729, 889, 510, 21, 369, 470, 577, 87, 92, 93,
+    349, 529, 576, 609, 59, 749, 270, 910, 589, 70, 471, 909,
+}
+local function ReadReps()
+    local by = {}
+    local function Put(id, standing)
+        id, standing = tonumber(id), tonumber(standing)
+        if id and standing then by[id] = math.max(by[id] or 0, standing) end
+    end
+    if GetNumFactions and GetFactionInfo then
+        for i = 1, GetNumFactions() do
+            local _, _, standing, _, _, _, _, _, isHeader, _, hasRep, _, _, factionID = GetFactionInfo(i)
+            if not isHeader or hasRep then Put(factionID, standing) end
+        end
+    end
+    for _, id in ipairs(FACTIONS) do
+        if GetFactionInfoByID then
+            local ok, _, _, standing = pcall(GetFactionInfoByID, id)
+            if ok then Put(id, standing) end
+        elseif C_Reputation and C_Reputation.GetFactionDataByID then
+            local ok, d = pcall(C_Reputation.GetFactionDataByID, id)
+            if ok and type(d) == "table" then Put(id, d.reaction) end
+        end
+    end
+    return by
+end
+function OA.Reputations() return Memo("rep", ReadReps) end
+
+local function RepCount(standing)
+    local n = 0
+    for _, s in pairs(OA.Reputations()) do
+        if s >= standing then n = n + 1 end
+    end
+    return n
+end
+
+local function RepAll(def)
+    local list = def.factions[UnitFactionGroup("player") or ""] or def.factions
+    if not list[1] then return nil end
+    local reps, n = OA.Reputations(), 0
+    for _, id in ipairs(list) do
+        if (reps[id] or 0) >= def.standing then n = n + 1 end
+    end
+    return n, #list
+end
+
+-------------------------------------------------------------------------------
+-- Progress: my current value and the goal for an achievement (nil if it isn't counted,
+-- like boss kills without a statistic or saying something in chat).
+-------------------------------------------------------------------------------
+local progress = {
+    level      = function(def) return UnitLevel("player"), def.target end,
+    goldin     = function(def) return OA.GoldAcquired(), def.target end,
+    goldout    = function(def) return OA.GoldSpent(), def.target end,
+    hk         = function(def) return OA.HonorableKills(), def.target end,
+    repcount   = function(def) return RepCount(def.standing), def.target end,
+    repall     = RepAll,
+    days       = function(def) return OA.CharData().dayCount or 0, def.target end,
+    bosscount  = function(def) return OA.Stat(OA.BOSS_STATS), def.target end,
+    boss       = function(def)
+        if def.stat then return math.min(OA.Stat(def.stat), 1), 1 end
+    end,
+    skill      = function(def) return Skill(def), def.target end,
+    stat       = function(def) return OA.Stat(def.stat), def.target end,
+    mounts     = function(def) return OA.MountCount(), def.target end,
+    pets       = function(def) return OA.PetCount(), def.target end,
+    recruits   = function(def) return OA.RecruitCount and OA.RecruitCount(OA.Me()) or 0, def.target end,
+    legacy     = function(def) if OA.LegacyProgress then return OA.LegacyProgress(def) end end,
+}
+
+OA.PROGRESS = progress -- other files add kinds (Zones.lua)
+
+function OA.Progress(def)
+    local fn = progress[def.kind]
+    if fn then return fn(def) end
+end
+
+local function TouchDay()
+    local c = OA.CharData()
+    local today = date("%Y-%m-%d")
+    if c.lastDay ~= today then
+        c.lastDay = today
+        c.dayCount = (c.dayCount or 0) + 1
+    end
+end
+
+-- Checks every achievement I haven't earned yet (earned ones cost nothing).
+-- Only something I've seen unfinished this session counts as earned just now (announced,
+-- toasted, in the feed). Anything already finished the first time its data is readable,
+-- like zone quests once Questie's list has loaded, Legacy challenges, or reputations after a
+-- loading screen, is progress from before: it unlocks quietly, the same as at login.
+local seenOpen = {}
+function OA.CheckAll(silent)
+    local gd = OA.GuildData()
+    if not gd or not OA.Me() then return end
+    TouchDay()
+    local mine = gd.members[OA.Me()] or {}
+    local caughtUp = 0
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        if not mine[def.id] then
+            local cur, goal = OA.Progress(def)
+            if cur and goal then
+                if cur >= goal then
+                    local quiet = silent or not seenOpen[def.id]
+                    OA.Award(def.id, quiet)
+                    if quiet and not silent then caughtUp = caughtUp + 1 end
+                    mine = gd.members[OA.Me()] or mine
+                else
+                    seenOpen[def.id] = true
+                end
+            end
+        end
+    end
+    if caughtUp > 0 then
+        OA.Print(("%d achievement%s unlocked from your past progress. Type /oa to see them."):format(
+            caughtUp, caughtUp == 1 and "" or "s"))
+    end
+    if OA.RefreshTracker then OA.RefreshTracker() end
+end
+
+-- "chat" achievements: my own guild chat line, compared whole (case, outer spaces and
+-- trailing punctuation ignored), so a phrase inside a longer message doesn't count.
+function OA.CheckChat(msg)
+    if type(msg) ~= "string" then return end
+    local text = msg:lower():gsub("^%s+", ""):gsub("[%s%p]+$", "")
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        if def.kind == "chat" and def.phrase and text == def.phrase:lower() then OA.Award(def.id) end
+    end
+end
+
+local function GuildiesInGroup()
+    local n = 1 -- me
+    if IsInRaid() then
+        for i = 1, GetNumGroupMembers() do
+            local u = "raid" .. i
+            if UnitExists(u) and not UnitIsUnit(u, "player") and UnitIsInMyGuild(u) then n = n + 1 end
+        end
+    elseif IsInGroup() then
+        for i = 1, GetNumSubgroupMembers() do
+            if UnitIsInMyGuild("party" .. i) then n = n + 1 end
+        end
+    end
+    return n
+end
+
+local function OnEncounterEnd(encounterID, encounterName, _, _, success)
+    if success ~= 1 or not started then return end
+    local guildies = GuildiesInGroup()
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        if def.kind == "boss" and (def.boss == encounterName or def.encounterID == encounterID) then
+            OA.Award(def.id)
+        elseif def.kind == "guildgroup" and guildies >= def.target then
+            OA.Award(def.id)
+        end
+    end
+    -- The game updates its kill statistics a moment after the kill.
+    OA.QueueCheck()
+end
+
+-------------------------------------------------------------------------------
+-- Startup & events
+-------------------------------------------------------------------------------
+local function Start(tries)
+    if started or not IsInGuild() then return end
+    if not OA.GuildData() or not OA.Me() then
+        tries = (tries or 0) + 1
+        if tries < 10 then C_Timer.After(3, function() Start(tries) end) end
+        return
+    end
+    started = true
+    CleanRecords()
+    MigrateNames()
+    OA.RequestRoster()
+    local gd = OA.GuildData()
+    wasEmpty = not (gd.members[OA.Me()] and next(gd.members[OA.Me()]))
+    local _, before = OA.MemberStats(OA.Me())
+    OA.TrackMoney()
+    OA.CheckAll(true) -- catch up quietly on things done before installing
+    OA.RebaseDates()
+    local _, after = OA.MemberStats(OA.Me())
+    if after > before then
+        OA.Print(("You unlocked %d achievements from your past adventures! Type /oa to see them."):format(after - before))
+    end
+    OA.Sync()
+    if OA.InitLegacy then C_Timer.After(5, function() OA.InitLegacy() end) end
+    if OA.db.settings.feedShown and OA.SetFeedShown then OA.SetFeedShown(true) end
+    OA.FireUpdate()
+end
+
+-- Most events just mean "something may have changed": one check a couple of seconds after
+-- the last of them, however many fire (looting fires PLAYER_MONEY over and over).
+local checkPending = false
+local function QueueCheck()
+    if not started or checkPending then return end
+    checkPending = true
+    C_Timer.After(2, function()
+        checkPending = false
+        OA.CheckAll()
+    end)
+end
+OA.QueueCheck = QueueCheck
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({
+    "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_GUILD_UPDATE", "GUILD_ROSTER_UPDATE", "CHAT_MSG_ADDON",
+    "CHAT_MSG_GUILD", "ENCOUNTER_END",
+    -- things that can complete an achievement:
+    "PLAYER_LEVEL_UP", "PLAYER_MONEY", "SKILL_LINES_CHANGED", "CHAT_MSG_SKILL", "TRADE_SKILL_SHOW",
+    "NEW_MOUNT_ADDED", "NEW_PET_ADDED", "COMPANION_LEARNED", "QUEST_TURNED_IN", "PLAYER_DEAD",
+    "TAXIMAP_CLOSED", "PLAYER_ENTERING_WORLD", "PLAYER_PVP_KILLS_CHANGED", "UPDATE_FACTION",
+    "DUEL_FINISHED", "UPDATE_BATTLEFIELD_STATUS",
+}) do
+    pcall(ev.RegisterEvent, ev, e) -- not every client has every event
+end
+ev:SetScript("OnEvent", function(_, event, ...)
+    if event == "ADDON_LOADED" then
+        if ... == ADDON then
+            InitDB()
+            C_ChatInfo.RegisterAddonMessagePrefix(OA.PREFIX)
+        end
+    elseif event == "PLAYER_LOGIN" then
+        C_Timer.After(5, Start)
+    elseif event == "PLAYER_GUILD_UPDATE" then
+        if IsInGuild() then
+            C_Timer.After(3, Start)
+        else
+            -- Left the guild: forget everything about it until the next one.
+            started = false
+            wipe(roster)
+            OA.rosterLoaded = false
+            OA.rosterVersion = OA.rosterVersion + 1
+            OA.FireUpdate()
+        end
+    elseif event == "GUILD_ROSTER_UPDATE" then
+        QueueRoster()
+    elseif event == "CHAT_MSG_ADDON" then
+        if started then OnAddonMessage(...) end
+    elseif event == "ENCOUNTER_END" then
+        OnEncounterEnd(...)
+    elseif event == "CHAT_MSG_GUILD" then
+        if not started then return end
+        -- My own line? Compare GUIDs (the 12th argument); names can be spelled differently.
+        local msg, sender = ...
+        local guid = select(12, ...)
+        local mine
+        if type(guid) == "string" and guid ~= "" then
+            mine = guid == UnitGUID("player")
+        else
+            mine = OA.NameKey(sender) == OA.Me()
+        end
+        if mine then OA.CheckChat(msg) end
+    else
+        if event == "PLAYER_MONEY" and started then OA.TrackMoney() end
+        QueueCheck()
+    end
+end)
+
+-------------------------------------------------------------------------------
+-- Slash commands
+-------------------------------------------------------------------------------
+local function Help()
+    OA.Print("commands:")
+    print("  /oa - open or close the achievement window")
+    print("  /oa feed - show or hide the guild achievement chat window")
+    print("  /oa recruit - open the recruitment page")
+    print("  /oa recruit <name>[, recruiter] - log a recruit (yours, or anyone's if you're an officer)")
+    print("  /oa unrecruit <name> - (officers) remove a recruit from the log")
+    print("  /oa list - show every achievement and its id")
+    print("  /oa debug - show what the addon reads for you (skills, collections, Legacy challenges)")
+    print("  /oa announce - turn guild chat announcements on/off")
+    print("  /oa toast - turn the pop-up on/off")
+    print("  /oa minimap - hide/show the minimap button")
+    print("  /oa sync - ask online guild members for their achievements")
+end
+
+SLASH_OPENACHIEVEMENT1 = "/oa"
+SLASH_OPENACHIEVEMENT2 = "/openachievement"
+SlashCmdList.OPENACHIEVEMENT = function(input)
+    local cmd, rest = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    cmd = cmd:lower()
+    if cmd == "" then
+        OA.ToggleUI()
+    elseif cmd == "feed" then
+        OA.ToggleFeed()
+    elseif cmd == "recruit" then
+        if rest == "" then
+            OA.OpenTo("recruit")
+        else
+            OA.LogRecruitFromText(rest)
+        end
+    elseif cmd == "unrecruit" then
+        OA.RemoveRecruit(rest)
+    elseif cmd == "debug" then
+        OA.Print(("Level %d, gold %d (most ever %d). Cooking %d, Fishing %d, First Aid %d."):format(
+            UnitLevel("player"), floor(GetMoney() / 10000), OA.MoneyStat(STAT_MOST_GOLD),
+            Skill({ skillLine = 185, skillName = "Cooking" }),
+            Skill({ skillLine = 356, skillName = "Fishing" }),
+            Skill({ skillLine = 129, skillName = "First Aid" })))
+        OA.Print(("Mounts %d, pets %d, bosses killed %d."):format(OA.MountCount(), OA.PetCount(), OA.Stat(OA.BOSS_STATS)))
+        local rep = { 0, 0, 0 }
+        for _, s in pairs(OA.Reputations()) do
+            if s >= 6 then rep[1] = rep[1] + 1 end
+            if s >= 7 then rep[2] = rep[2] + 1 end
+            if s >= 8 then rep[3] = rep[3] + 1 end
+        end
+        OA.Print(("Gold acquired %d (statistic %d), spent %d. Honorable kills %d. Factions honored %d, revered %d, exalted %d."):format(
+            OA.GoldAcquired(), OA.MoneyStat(STAT_GOLD_ACQUIRED), OA.GoldSpent(), OA.HonorableKills(), rep[1], rep[2], rep[3]))
+        if OA.ZoneProgress then
+            local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+            local q = map and OA.ZoneProgress(map, "quests")
+            local a = map and OA.ZoneProgress(map, "areas")
+            OA.Print(("This zone (%s): quests %s, explored %s."):format(tostring(map),
+                q and (q.done .. "/" .. q.total) or "?", a and (a.done .. "/" .. a.total) or "?"))
+        end
+        OA.Print("Guild data: " .. tostring(OA.GuildKey()))
+        if OA.LegacyDebug then OA.LegacyDebug() end
+    elseif cmd == "list" then
+        OA.Print("achievements (id - name, points):")
+        for _, def in ipairs(OA.ACHIEVEMENTS) do
+            if not def.secret then
+                print(("  %s%s|r - %s, %d"):format(OA.COLOR, def.id, def.name, def.points))
+            end
+        end
+    elseif cmd == "announce" then
+        OA.db.settings.announce = not OA.db.settings.announce
+        OA.Print("Guild chat announcements " .. (OA.db.settings.announce and "on." or "off."))
+    elseif cmd == "toast" then
+        OA.db.settings.toast = not OA.db.settings.toast
+        OA.Print("Achievement pop-ups " .. (OA.db.settings.toast and "on." or "off."))
+    elseif cmd == "minimap" then
+        if OA.ToggleMinimapButton then OA.ToggleMinimapButton() end
+    elseif cmd == "sync" then
+        if IsInGuild() then OA.Sync(); OA.Print("Asked the guild for achievements.") end
+    else
+        Help()
+    end
+end

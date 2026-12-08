@@ -1,0 +1,14 @@
+# Personal data: old saved variables hold guildmates' names
+backups/
+
+# Local tools
+.tools/venv/
+__pycache__/
+
+# Built zips go on GitHub Releases, not in the repo
+releases/
+
+# OS junk
+Thumbs.db
+desktop.ini
+.DS_Store

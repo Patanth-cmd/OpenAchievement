@@ -1,0 +1,64 @@
+<p align="center">
+  <img src="branding/logo/OpenAchievement-logo-512.png" alt="OpenAchievement" width="512">
+</p>
+
+# OpenAchievement
+
+A retail-style achievement system for **WoW: Forever**, shared with your guild. Every character earns
+achievements by playing, and guildmates running the addon see each other's progress, a live guild feed
+and a leaderboard.
+
+> **Status:** 0.1.0, first build, not yet tested widely in game. Bug reports are very welcome.
+
+## Install
+1. Download the latest release (or this repository) and copy the `OpenAchievement` folder (the one
+   containing `OpenAchievement.toc`) into:
+   `World of Warcraft\_forever_\Interface\AddOns\`
+2. Fully restart WoW (a `/reload` is not enough the first time).
+3. Type `/oa` or click the minimap button.
+
+Everyone in the guild who wants to take part needs the addon, and everyone should run the same version.
+
+### Optional
+- **Legacy Forever** and **Questie**: needed for the per-zone quest ("Tales of &lt;zone&gt;") and
+  exploration achievements. In Legacy Forever, tick **Quests** and **Areas** under "What counts".
+
+## What's in it
+- **About 190 achievements** across Leveling, Loyalty, Wealth, Professions, Quests, Adventure, Raids,
+  PvP, Reputation, Collections, Exploration and Dungeons.
+- **Legacy Challenges**: WoW: Forever's own Legacy challenges, folded in without doubling up. Challenges
+  the addon already covers link to the matching category.
+- **Progress you already have counts.** Levels, gold, kills, quests and explored areas from before you
+  installed are picked up, but unlock quietly, so they don't flood the guild feed.
+- **Guild Feed** (an IRC-style chat window), **Leaderboard**, **Statistics** and **Recruitment** pages.
+- **Achievement tracker** on screen (up to 5), search and filters, unlock pop-ups and guild chat
+  announcements (can be turned off).
+- **Chat links**: `[OA: Achievement Name]` turns into a clickable link for guildmates with the addon.
+- A clean dark window you can scale from 70% to 140% by dragging its corner.
+
+Achievements are only ever earned by playing: there are no officer grants and no "guild firsts".
+Each guild's data is kept separate and only shared over the guild addon channel.
+
+## Commands
+| Command | What it does |
+|---|---|
+| `/oa` | Open or close the achievement window |
+| `/oa feed` | Show or hide the guild feed window |
+| `/oa recruit [name]` | Open the recruitment page, or log a recruit |
+| `/oa list` | List every achievement and its id |
+| `/oa debug` | Show what the addon reads for you |
+| `/oa announce` / `toast` / `minimap` | Toggle guild announcements, pop-ups, the minimap button |
+| `/oa sync` | Ask online guildmates for their achievements |
+
+## For guild leaders
+Settings such as officer ranks and the monthly recruiting goal are at the top of
+`OpenAchievement/Achievements.lua` (`OA.CONFIG`). If you change them, share the whole folder so everyone
+runs the same files.
+
+## Repository layout
+- `OpenAchievement/`: the addon itself (this is what goes in `Interface\AddOns`)
+- `branding/`: logo, icon, banner and social-preview images
+- `tests/`: Lua 5.1 compile and load checks (need Python with `lupa`)
+
+## License
+[MIT](LICENSE)

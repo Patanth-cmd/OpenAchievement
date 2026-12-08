@@ -1,0 +1,214 @@
+local _, OA = ...
+
+-------------------------------------------------------------------------------
+-- Zone completion, for the "Complete every quest in <zone>" and "Explore <zone>"
+-- achievements.
+--
+-- Read from the Legacy Forever addon's public API (LegacyForever.API.ZoneSummary):
+--   quests  each zone's quests for this character (faction, race, class) from Questie's
+--           quest database, against the ones the game has marked done;
+--   areas   each zone's explorable areas against the ones the game shows as explored.
+-- Both come from the game's own records, so progress from before installing counts.
+-- Legacy Forever leaves out what isn't ticked under its "What counts" settings, so Quests
+-- and Areas need to be ticked there. Without it, these achievements show no progress.
+--
+-- Each zone is read once and kept. Progress only happens where you are, so when Legacy
+-- Forever says something changed only the current zone is read again; a turned-in quest
+-- (it may belong to another zone) or a few minutes passing refreshes them all.
+-------------------------------------------------------------------------------
+local cache = {}           -- [map] = { quests = {done,total}|false, areas = ... }
+local fullAt = 0           -- GetTime() of the last full refresh
+local FULL_EVERY = 300
+local problem = {}         -- [key] = why there's no answer, for tooltips
+
+local function API()
+    local lf = rawget(_G, "LegacyForever")
+    local api = type(lf) == "table" and lf.API
+    return type(api) == "table" and type(api.ZoneSummary) == "function" and api or nil
+end
+
+local NOT_TICKED = {
+    quests = "Tick \"Quests\" under What counts in Legacy Forever's settings.",
+    areas  = "Tick \"Areas\" under What counts in Legacy Forever's settings.",
+}
+local QUEST_STATUS = {
+    missing = "Needs Questie (QuestieDB) for the zone quest lists.",
+    loading = "Zone quests are still loading...",
+    unsupported = "This Questie version isn't supported by Legacy Forever.",
+}
+
+-- One category out of a zone summary: { done, total }, false = nothing of it for me,
+-- nil = unknown (still loading, or not counted in Legacy Forever).
+local function Category(s, key)
+    if key == "quests" and s.questsStatus ~= "ready" then
+        problem.quests = s.questsStatus == "disabled" and NOT_TICKED.quests or QUEST_STATUS[s.questsStatus]
+        return nil
+    end
+    for _, c in ipairs(s.categories or {}) do
+        if c.key == key then
+            problem[key] = nil
+            if (c.pending or 0) > 0 then return nil end
+            if (c.total or 0) == 0 then return false end
+            return { done = c.done or 0, total = c.total }
+        end
+    end
+    problem[key] = NOT_TICKED[key]
+    return nil
+end
+
+-- Both categories of a zone at once (one call to Legacy Forever per zone).
+local function Read(map)
+    local api = API()
+    if not api then
+        problem.quests = "Needs the Legacy Forever addon to track zones."
+        problem.areas = problem.quests
+        return nil
+    end
+    local ok, s, why = pcall(api.ZoneSummary, map)
+    if not ok then return nil end
+    if type(s) ~= "table" then
+        if why == "none" then return { quests = false, areas = false } end -- not on this client
+        problem.quests = "Zone data is still loading..."
+        problem.areas = problem.quests
+        return nil
+    end
+    return { quests = Category(s, "quests"), areas = Category(s, "areas") }
+end
+
+-- { done, total } or nil, then true when the zone has none of it for me.
+function OA.ZoneProgress(map, key)
+    local now = GetTime()
+    if now - fullAt > FULL_EVERY then
+        fullAt = now
+        wipe(cache)
+    end
+    local z = cache[map]
+    if not z or z[key] == nil then
+        -- Unknown answers are asked again next time; known ones are kept.
+        local fresh = Read(map)
+        if fresh then
+            z = z or {}
+            for k, v in pairs(fresh) do
+                if v ~= nil then z[k] = v end
+            end
+            cache[map] = z
+        end
+    end
+    local v = z and z[key]
+    return v or nil, v == false
+end
+
+-- What each zone achievement kind reads.
+local KEY = {
+    zonequests = "quests", zonecount = "quests", lore = "quests",
+    zoneexplore = "areas", explorecount = "areas", explorer = "areas",
+}
+local ZONE_KIND = { quests = "zonequests", areas = "zoneexplore" }
+
+-- Why a zone achievement shows no progress (for its tooltip), or nil.
+function OA.ZoneProblem(def)
+    local key = KEY[def.kind]
+    return key and problem[key]
+end
+
+local function MyRecs()
+    local gd = OA.GuildData()
+    return gd and OA.Me() and gd.members[OA.Me()] or {}
+end
+
+-- A zone with nothing of its kind for this character isn't shown or counted.
+function OA.Unavailable(def)
+    local key = KEY[def.kind]
+    if not key or def.kind ~= ZONE_KIND[key] then return false end
+    local _, none = OA.ZoneProgress(def.map, key)
+    return none
+end
+
+local P = OA.PROGRESS
+
+local function OneZone(def)
+    local z = OA.ZoneProgress(def.map, KEY[def.kind])
+    if z then return z.done, z.total end
+end
+P.zonequests, P.zoneexplore = OneZone, OneZone
+
+-- The zone achievements of one kind, found once.
+local zonesOf = {}
+local function ZoneDefs(kind)
+    local list = zonesOf[kind]
+    if not list then
+        list = {}
+        for _, d in ipairs(OA.ACHIEVEMENTS) do
+            if d.kind == kind then list[#list + 1] = d end
+        end
+        zonesOf[kind] = list
+    end
+    return list
+end
+
+-- How many zones are finished (earned, or finished now and about to be).
+local function CountZones(def)
+    local key = KEY[def.kind]
+    local mine, n = MyRecs(), 0
+    for _, d in ipairs(ZoneDefs(ZONE_KIND[key])) do
+        if OA.IsEarnedRec(mine[d.id]) then
+            n = n + 1
+        else
+            local z = OA.ZoneProgress(d.map, key)
+            if z and z.done >= z.total then n = n + 1 end
+        end
+    end
+    return n, def.target
+end
+P.zonecount, P.explorecount = CountZones, CountZones
+
+-- Every zone on these continents that has something for me; unknown while any zone is.
+local function AllZones(def)
+    local key = KEY[def.kind]
+    local mine, done, total = MyRecs(), 0, 0
+    for _, d in ipairs(ZoneDefs(ZONE_KIND[key])) do
+        if def.continents[d.continent] then
+            if OA.IsEarnedRec(mine[d.id]) then
+                done, total = done + 1, total + 1
+            else
+                local z, none = OA.ZoneProgress(d.map, key)
+                if not none then
+                    if not z then return nil end
+                    total = total + 1
+                    if z.done >= z.total then done = done + 1 end
+                end
+            end
+        end
+    end
+    if total > 0 then return done, total end
+end
+P.lore, P.explorer = AllZones, AllZones
+
+-------------------------------------------------------------------------------
+-- When to look again
+-------------------------------------------------------------------------------
+local function CurrentZoneChanged()
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if map then cache[map] = nil end
+    if OA.QueueCheck then OA.QueueCheck() end
+end
+
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("QUEST_TURNED_IN")
+ev:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        local api = API()
+        if api and type(api.Subscribe) == "function" then
+            -- Legacy Forever says when anything it counts changes (its quest list finishing
+            -- loading, an area explored, a quest done...).
+            pcall(api.Subscribe, function() CurrentZoneChanged() end)
+        end
+    else
+        -- The game records the quest a moment later; the quest may be any zone's.
+        C_Timer.After(1, function()
+            wipe(cache)
+            if OA.QueueCheck then OA.QueueCheck() end
+        end)
+    end
+end)
