@@ -1,0 +1,49 @@
+# OpenAchievement: notes for Claude
+
+A retail-style guild achievement addon for **WoW: Forever** (classic-era client, Interface 16001 =
+game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHub and CurseForge.
+
+## Releasing (important)
+- Push commits to GitHub freely.
+- **Only create or push a `v*` tag when the owner says "release X".** A tag triggers
+  `.github/workflows/release.yml`, which uploads to CurseForge (project 1861576) and makes a GitHub Release.
+- To release X.Y.Z: set `## Version: X.Y.Z` in `OpenAchievement/OpenAchievement.toc`, rename the
+  CHANGELOG section `## X.Y.Z (unreleased)` to `## X.Y.Z (YYYY-MM-DD)`, commit, push, then
+  `git tag vX.Y.Z` and `git push origin vX.Y.Z`. The workflow checks that the tag matches the toc.
+- Never force-push or move a tag. If a release run fails because of the workflow, fix the
+  workflow on main and re-run it by hand: Actions > Release > Run workflow, with input `tag`.
+- Hand-built zips must contain folder entries (CurseForge rejects them otherwise with "no toc").
+  Use `tar -a -c -f OpenAchievement-X.Y.Z.zip OpenAchievement`.
+- Add every user-visible change to the top `## X.Y.Z (unreleased)` section of CHANGELOG.md.
+
+## Design rules (set by the owner; keep to them)
+- Achievements are only earned by playing: no officer grants or revokes, no "guild firsts".
+- Nothing may double up with another achievement or a WoW: Forever Legacy challenge.
+- Progress from before installing counts, but unlocks quietly: `old`/`dated` records stay out of
+  toasts, guild chat, the feed and the weekly goal.
+- Data is per guild ("GuildName - Faction"), shared only on the GUILD addon channel (prefix `OPENACH`).
+- No guild-specific or personal names in the public code, docs or screenshots.
+- Keep the SKTools "clean dark" look, with the logo's gold accent `{1.00, 0.78, 0.22}` (`|cffffc738`).
+  Legacy content stays blue.
+- Anything received from other players must never cause a Lua error (validate it; handlers run
+  under pcall).
+
+## Layout
+- `OpenAchievement/`: the addon. Load order is in the .toc: Achievements, Core, Legacy, Zones,
+  Recruitment, Guild, UI, ChatLinks, MinimapButton, Options.
+- `Achievements.lua`: achievement definitions. Kinds are implemented in Core.lua's `progress`
+  table (plus Zones.lua).
+- `tests/`: `luacompile.py`, `luasmoke.py` (loads every file and draws every page with stub
+  frames), and `test_rules.py` (behaviour tests). They need Python with `lupa`:
+  `python -I tests/luasmoke.py OpenAchievement` and `python -I tests/test_rules.py OpenAchievement`.
+  Run all three before committing.
+- `branding/`: logo, icon, banner, social preview, screenshots. `IDEAS.md`: the feature backlog.
+
+## Open items
+- Unverified game ids: confirm them in game with `/oa quests` and `/oa debug`.
+  - Attunement quests: 6502/6602, 7848, 7761, 4743, 9121-9123.
+  - Winter Veil quests: 7022/7021, 7025/7024, 8762/8746, 7043/6983.
+  - Snowball spell 21343.
+  - Stat ids 328/319/588, some faction ids, and maps 2482/2548/2652.
+- Full localization is deferred: the UI text would need to be pulled into a locale table first.
+- Anything that needs the game itself (testing, screenshots, saved data) has to be done by the owner.
