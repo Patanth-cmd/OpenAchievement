@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.2 (2026-12-08)
 - 35 new achievements: a Feats page (travel, combat, trade, secret mishaps, low-death
   survival runs, and Grand Feats made of other achievements), raid attunements, a Feast of
   Winter Veil holiday page, and one secret guild-chat rallying cry.
