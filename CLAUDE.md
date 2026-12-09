@@ -38,6 +38,9 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
   `python -I tests/luasmoke.py OpenAchievement` and `python -I tests/test_rules.py OpenAchievement`.
   Run all three before committing.
 - `branding/`: logo, icon, banner, social preview, screenshots. `IDEAS.md`: the feature backlog.
+- `.claude/agents/`: two project agents. `addon-auditor` does a read-only full audit (bugs,
+  latency, redundancy, oversights, design rules, docs drift). `addon-visionary` generates ideas
+  and keeps the mission and theme true; it may only edit `IDEAS.md`, and only when asked.
 
 ## Current state (2026-12-08)
 - 0.1.2 is released on CurseForge and GitHub. It was confirmed running in game: Feats and
