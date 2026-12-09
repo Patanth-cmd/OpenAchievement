@@ -16,6 +16,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Re-run an existing tag with this (current) workflow, e.g. after fixing the workflow.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, e.g. v0.1.2"
+        required: true
 
 permissions:
   contents: write
@@ -28,8 +34,11 @@ jobs:
       CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
       CF_GAME_VERSION: ${{ vars.CF_GAME_VERSION }}
       ADDON: OpenAchievement
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Check settings
         run: |
@@ -41,7 +50,6 @@ jobs:
 
       - name: Version
         run: |
-          TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
           BASE="${VER%%-*}"
           TOC_VER=$(grep -m1 '^## Version:' "$ADDON/$ADDON.toc" | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
@@ -99,7 +107,7 @@ jobs:
           META=$(jq -n --rawfile log notes.md --arg name "$ADDON $VER" --arg type "$TYPE" --argjson gv "$GV_IDS" \
             '{changelog: $log, changelogType: "markdown", displayName: $name, gameVersions: $gv, releaseType: $type}')
           curl -sS --fail-with-body -H "X-Api-Token: $CF_API_KEY" \
-            -F "metadata=$META" -F "file=@$ZIP" \
+            --form-string "metadata=$META" -F "file=@$ZIP" \
             "$API/projects/$CF_PROJECT_ID/upload-file"
           echo
 
@@ -109,4 +117,4 @@ jobs:
         run: |
           PRE=""
           [ "$TYPE" != "release" ] && PRE="--prerelease"
-          gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$ADDON $VER" --notes-file notes.md $PRE
+          gh release create "$TAG" "$ZIP" --title "$ADDON $VER" --notes-file notes.md $PRE
