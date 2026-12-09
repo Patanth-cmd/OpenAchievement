@@ -382,6 +382,44 @@ wg = lua(r'''function(OA)
 end''')(OA)
 check(f"weekly goal counts this week's live unlocks; goal from last week ({wg})", wg == "4/25 Al Jones:3")
 
+# ---------------------------------------------------------------- review 6, 7, 10, 12
+plaus = lua(r'''function(OA)
+  LEVEL = 20
+  return tostring(OA._Plausible("lvl10")) .. "," .. tostring(OA._Plausible("lvl60")) .. "," .. tostring(OA._Plausible("ragnaros"))
+end''')(OA)
+check(f"restore: level 10 believable at 20, level 60 not, a boss kill taken on trust ({plaus})", plaus == "true,false,true")
+fd = lua(r'''function(OA)
+  local now = GetServerTime()
+  GD.members = { ["Al Jones"] = { lvl10 = { t = now - 10 }, lvl20 = { t = now - 20, dated = true }, lvl25 = { t = now - 30, old = true } } }
+  OA.recVersion = OA.recVersion + 1
+  local ids = {}
+  for _, e in ipairs(OA.GetFeed(50)) do ids[#ids + 1] = e.id end
+  return table.concat(ids, ",")
+end''')(OA)
+check(f"feed leaves out catch-ups, dated or not ({fd})", fd == "lvl10")
+mv = lua(r'''function(OA)
+  GD.members = { ["Old Name"] = { lvl10 = { t = 1764000000 }, lvl20 = { t = 1764000500 } }, ["New Name"] = { lvl10 = { t = 1764100000 } } }
+  GD.recruits = { ["Some Recruit"] = { by = "Old Name" } }
+  GD.classes = { ["Old Name"] = "MAGE" }
+  OA._MoveMember(GD, "Old Name", "New Name")
+  local m = GD.members["New Name"]
+  return tostring(GD.members["Old Name"]) .. " " .. m.lvl10.t .. " " .. tostring(m.lvl20 and m.lvl20.t) .. " " ..
+    GD.recruits["Some Recruit"].by .. " " .. tostring(GD.classes["New Name"])
+end''')(OA)
+check(f"rename moves records (earliest kept), recruits and class ({mv})", mv == "nil 1764000000 1764000500 New Name MAGE")
+days = lua(r'''function(OA)
+  local c = OA.CharData()
+  c.days, c.dayCount, c.lastDay = nil, 12, "2026-01-01"
+  local real = OA.GuildKey
+  OA.GuildKey = function() return "Test Guild - Horde" end
+  local first = OA.GuildDays().n
+  OA.GuildKey = function() return "Other Guild - Horde" end
+  local other = OA.GuildDays().n
+  OA.GuildKey = real
+  return first .. "," .. other .. "," .. tostring(c.dayCount)
+end''')(OA)
+check(f"days: old count goes to the current guild, a new guild starts at 0 ({days})", days == "12,0,nil")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)

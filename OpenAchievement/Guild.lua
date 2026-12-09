@@ -29,7 +29,7 @@ end
 -------------------------------------------------------------------------------
 -- Weekly guild goal: achievements earned by the guild this week (Monday to Sunday, local
 -- time). Only ones seen happening count (not catch-up unlocks of things done before the
--- addon). The goal is a bit more than last week's total, and never below 10.
+-- addon, even when the game knows their date). The goal is a bit more than last week's total, and never below 10.
 -------------------------------------------------------------------------------
 local function WeekStart(now)
     local d = date("*t", now)
@@ -48,7 +48,7 @@ function OA.WeeklyGoal()
         for name, m in pairs(gd.members) do
             if OA.IsMember(name) then
                 for id, rec in pairs(m) do
-                    if OA.byId[id] and rec.t and not rec.old then
+                    if OA.byId[id] and rec.t and not rec.old and not rec.dated then
                         if rec.t >= thisWeek and rec.t <= now + 300 then
                             cur = cur + 1
                             by[name] = (by[name] or 0) + 1

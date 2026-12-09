@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3 (unreleased)
+- A guildmate restoring your history after a reinstall can only give back achievements your own
+  game data agrees with (level, statistics, quests...), and only if they're in the guild roster.
+- The guild feed and the weekly goal only count achievements seen happening, not catch-ups from
+  before the addon (even ones the game has a date for).
+- "Log in on N days as a member of the guild" counts per guild: joining another guild starts again.
+- A renamed character keeps their achievements (matched by the game's character id).
+- No more resets when the game briefly reports you as guildless (loading screens); moving
+  straight to another guild now switches over properly.
+- The feed always redraws when something changes, and secret achievements stay secret in it.
+- Lighter: full checks at most every 8 seconds while grinding, zone data re-read at most once
+  a minute while questing, and pages only redraw when the guild roster really changed.
+- The minimap icon no longer shifts by a pixel after the first click.
+
 ## 0.1.2 (2026-12-08)
 - 35 new achievements: a Feats page (travel, combat, trade, secret mishaps, low-death
   survival runs, and Grand Feats made of other achievements), raid attunements, a Feast of

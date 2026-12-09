@@ -14,7 +14,8 @@ local _, OA = ...
 --
 -- Each zone is read once and kept. Progress only happens where you are, so when Legacy
 -- Forever says something changed only the current zone is read again; a turned-in quest
--- (it may belong to another zone) or a few minutes passing refreshes them all.
+-- (it may belong to another zone) refreshes them all within a minute, and otherwise they're
+-- all read again every few minutes.
 -------------------------------------------------------------------------------
 local cache = {}           -- [map] = { quests = {done,total}|false, areas = ... }
 local fullAt = 0           -- GetTime() of the last full refresh
@@ -215,10 +216,12 @@ ev:SetScript("OnEvent", function(_, event)
             pcall(api.Subscribe, function() CurrentZoneChanged() end)
         end
     else
-        -- The game records the quest a moment later; the quest may be any zone's.
+        -- The game records the quest a moment later. It may be any zone's quest: the zone I'm
+        -- in is read again now, and every zone within the next minute (at most once a minute
+        -- while questing, instead of reading all of them on every turn-in).
         C_Timer.After(1, function()
-            wipe(cache)
-            if OA.QueueCheck then OA.QueueCheck() end
+            fullAt = math.min(fullAt, GetTime() - FULL_EVERY + 60)
+            CurrentZoneChanged()
         end)
     end
 end)

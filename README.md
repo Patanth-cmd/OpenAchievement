@@ -51,7 +51,8 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
 - A clean dark window you can scale from 70% to 140% by dragging its corner.
 
 Achievements are only ever earned by playing: there are no officer grants and no "guild firsts".
-Each guild's data is kept separate and only shared over the guild addon channel.
+Each guild's data is kept separate and only shared over the guild addon channel. Renamed
+characters keep their achievements; a renamed guild starts fresh (its data is filed under the name).
 
 ## Commands
 | Command | What it does |

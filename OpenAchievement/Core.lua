@@ -224,7 +224,14 @@ local function MigrateNames()
         gd.legacy = nil -- the old Legacy page's data; dungeons are achievements now
     end
     Rekey(db.chars, function(dst, src)
-        dst.dayCount = math.max(dst.dayCount or 0, src.dayCount or 0)
+        if dst.dayCount or src.dayCount then
+            dst.dayCount = math.max(dst.dayCount or 0, src.dayCount or 0)
+        end
+        for key, sd in pairs(src.days or {}) do
+            dst.days = dst.days or {}
+            local dd = dst.days[key]
+            if not dd or (sd.n or 0) > (dd.n or 0) then dst.days[key] = sd end
+        end
     end)
     OA.recVersion = (OA.recVersion or 0) + 1
 end
@@ -235,7 +242,7 @@ OA.MigrateNames = MigrateNames
 --   OpenAchievementDB.guilds[guildName].members[name][achId] = { t = earnedAt, old, dated }
 --   OpenAchievementDB.guilds[guildName].classes[name] = classFile
 --   OpenAchievementDB.guilds[guildName].recruits[name] = { ... } (Recruitment.lua)
---   OpenAchievementDB.chars[name] = { lastDay, dayCount, tracked }
+--   OpenAchievementDB.chars[name] = { days = { [guildKey] = { n, last } }, tracked, counters }
 -------------------------------------------------------------------------------
 local function InitDB()
     OpenAchievementDB = OpenAchievementDB or {}
@@ -285,7 +292,7 @@ function OA.CharData()
     if not me or not OA.db then return noChar end
     local c = OA.db.chars[me]
     if not c then
-        c = { dayCount = 0 }
+        c = {}
         OA.db.chars[me] = c
     end
     return c
@@ -414,9 +421,9 @@ local function SortFeed(a, b)
     return a.order < b.order
 end
 
--- Everything current guild members earned, newest first: { name, id, t, order }. Undated
--- catch-up records (progress from before someone installed the addon) are left out: they
--- aren't news, and would bury the feed the day someone installs. The sorted list is rebuilt
+-- Everything current guild members earned, newest first: { name, id, t, order }. Catch-up
+-- records (progress from before someone installed the addon, whether or not the game gave
+-- it a date) are left out: they aren't news, and would bury the feed the day someone installs. The sorted list is rebuilt
 -- only when a record, the achievement list or the guild's membership changed.
 local feedCache, feedGd, feedRec, feedAch, feedRoster = {}, nil, -1, -1, -1
 function OA.GetFeed(limit)
@@ -429,7 +436,7 @@ function OA.GetFeed(limit)
             if OA.IsMember(name) then
             for id, rec in pairs(m) do
                 local def = OA.byId[id]
-                if def and rec.t and not rec.old then
+                if def and rec.t and not rec.old and not rec.dated then
                     feedCache[#feedCache + 1] = { name = name, id = id, t = rec.t, order = def.order }
                 end
             end
@@ -507,6 +514,48 @@ function OA.RequestRoster()
     if IsInGuild() and RosterRequest then RosterRequest() end
 end
 
+-- A character renamed (the game keeps their GUID): move everything saved under the old name
+-- to the new one, so their history isn't lost. Every client sees the same roster, so every
+-- client makes the same move. The earlier time wins where both names have an achievement.
+local function MoveMember(gd, from, to)
+    local src = gd.members[from]
+    if src then
+        local dst = gd.members[to] or {}
+        gd.members[to] = dst
+        for id, rec in pairs(src) do
+            local d = dst[id]
+            if not d or (rec.t and (not d.t or rec.t < d.t)) then dst[id] = rec end
+        end
+        gd.members[from] = nil
+    end
+    if gd.classes and gd.classes[from] then
+        gd.classes[to] = gd.classes[to] or gd.classes[from]
+        gd.classes[from] = nil
+    end
+    if gd.users and gd.users[from] then
+        gd.users[to] = gd.users[to] or gd.users[from]
+        gd.users[from] = nil
+    end
+    if gd.recruits then
+        if gd.recruits[from] and not gd.recruits[to] then
+            gd.recruits[to] = gd.recruits[from]
+            gd.recruits[from] = nil
+        end
+        for _, e in pairs(gd.recruits) do
+            if type(e) == "table" and e.by == from then e.by = to end
+        end
+    end
+    -- My own character data (days, tracked, counters) follows me too.
+    local chars = OA.db and OA.db.chars
+    if to == OA.Me() and chars and chars[from] and not chars[to] then
+        chars[to] = chars[from]
+        chars[from] = nil
+    end
+    OA.recVersion = OA.recVersion + 1
+    OA.Print(("%s is now called %s: their achievements moved with them."):format(from, to))
+end
+OA._MoveMember = MoveMember -- for tests
+
 -- The roster event fires often (every online/offline change, and periodically), so the
 -- rebuild is coalesced, and the feed is only rebuilt when someone joined or left.
 function OA.RefreshRoster()
@@ -515,7 +564,7 @@ function OA.RefreshRoster()
     local gd = OA.GuildData()
     if gd then gd.classes = gd.classes or {} end
     local myGuid = UnitGUID("player")
-    local seen, changed = {}, not OA.rosterLoaded
+    local seen, changed, dirty = {}, not OA.rosterLoaded, false
     for i = 1, n do
         local name, _, rankIndex, level, _, _, _, _, online, _, classFile, _, _, _, _, _, guid = GetGuildRosterInfo(i)
         if name then
@@ -528,10 +577,20 @@ function OA.RefreshRoster()
                 roster[full] = r
                 changed = true
             end
+            if r.rank ~= rankIndex or r.class ~= classFile or r.level ~= level or r.online ~= online then
+                dirty = true
+            end
             r.rank, r.class, r.level, r.online = rankIndex, classFile, level, online
             seen[full] = true
             -- Remember classes, for recruits and members who are offline.
             if gd and classFile then gd.classes[full] = classFile end
+            -- And who each GUID is, to notice renames.
+            if gd and type(guid) == "string" and guid ~= "" then
+                gd.guids = gd.guids or {}
+                local was = gd.guids[guid]
+                if was and was ~= full then MoveMember(gd, was, full); changed = true end
+                gd.guids[guid] = full
+            end
         end
     end
     for name in pairs(roster) do
@@ -545,7 +604,8 @@ function OA.RefreshRoster()
         OA.rosterVersion = OA.rosterVersion + 1
     end
     if OA.OnRosterUpdated then OA.OnRosterUpdated() end
-    OA.FireUpdate()
+    -- Pages only need redrawing when someone joined, left, or changed (online, level, rank).
+    if changed or dirty then OA.FireUpdate() end
 end
 
 local rosterPending = false
@@ -847,17 +907,31 @@ handlers.M = function(sender, parts)
     end
 end
 
+-- Whether a restored record about me is believable: anything my own game data can measure
+-- (level, statistics, quests, skills...) must actually be done. Only things the game keeps
+-- no trace of (a boss kill seen live, a guild group, a chat phrase) are taken on trust.
+local function Plausible(id)
+    local def = OA.byId[id]
+    if not def then return true end -- a Legacy id not loaded yet: MergeRecord decides
+    local ok, cur, goal = pcall(OA.Progress, def)
+    if ok and cur and goal and cur < goal then return false end
+    return true
+end
+OA._Plausible = Plausible -- for tests
+
 -- Records about someone, from a guildmate. Records about ME are only taken when I asked
--- (an empty-data hello), and never announced: they're history, not news.
+-- (an empty-data hello), only from someone in the guild roster, only if they're believable,
+-- and never announced: they're history, not news.
 handlers.Y = function(sender, parts)
     local target = parts[2]
     if not target then return end
     restoreWait[target] = nil -- someone else answered
     if target == OA.Me() and restoreAsked and GetTime() - restoreAsked < 120 then
+        if OA.rosterLoaded and not OA.roster[sender] then return end
         local n = 0
         for i = 3, #parts do
             local id, t, old, dated = DecodeRec(parts[i])
-            if OA.MergeRecord(target, id, t, old, dated) then n = n + 1 end
+            if id and t and Plausible(id) and OA.MergeRecord(target, id, t, old, dated) then n = n + 1 end
         end
         if n > 0 then OA.Print(("Restored %d of your achievements from %s."):format(n, OA.ShortName(sender))) end
     end
@@ -1214,7 +1288,10 @@ local progress = {
     hk         = function(def) return OA.HonorableKills(), def.target end,
     repcount   = function(def) return RepCount(def.standing), def.target end,
     repall     = RepAll,
-    days       = function(def) return OA.CharData().dayCount or 0, def.target end,
+    days       = function(def)
+        local d = GuildDays()
+        return d and d.n or 0, def.target
+    end,
     bosscount  = function(def) return OA.Stat(OA.BOSS_STATS), def.target end,
     boss       = function(def)
         if def.stat then return math.min(OA.Stat(def.stat), 1), 1 end
@@ -1287,12 +1364,34 @@ function OA.Progress(def)
     if fn then return fn(def) end
 end
 
-local function TouchDay()
+-- Days logged in, per guild (c.days[guildKey] = { n, last }): joining another guild starts
+-- again. The count from before this was per guild (c.dayCount) goes to the first guild seen.
+local function GuildDays()
     local c = OA.CharData()
+    local key = OA.GuildKey()
+    if not key or c == nil then return nil end
+    c.days = c.days or {}
+    local d = c.days[key]
+    if not d then
+        if c.dayCount then
+            d = { n = c.dayCount, last = c.lastDay }
+            c.dayCount, c.lastDay = nil, nil
+        else
+            d = { n = 0 }
+        end
+        c.days[key] = d
+    end
+    return d
+end
+OA.GuildDays = GuildDays
+
+local function TouchDay()
+    local d = GuildDays()
+    if not d then return end
     local today = date("%Y-%m-%d")
-    if c.lastDay ~= today then
-        c.lastDay = today
-        c.dayCount = (c.dayCount or 0) + 1
+    if d.last ~= today then
+        d.last = today
+        d.n = (d.n or 0) + 1
     end
 end
 
@@ -1385,6 +1484,7 @@ end
 -------------------------------------------------------------------------------
 -- Startup & events
 -------------------------------------------------------------------------------
+local startedFor, guildCheck = nil, 0 -- the guild Start ran for; PLAYER_GUILD_UPDATE counter
 local function Start(tries)
     if started or not IsInGuild() then return end
     if not OA.GuildData() or not OA.Me() then
@@ -1393,6 +1493,7 @@ local function Start(tries)
         return
     end
     started = true
+    startedFor = OA.GuildKey()
     CleanRecords()
     if OA.InitUnitTooltip then pcall(OA.InitUnitTooltip) end
     MigrateNames()
@@ -1414,13 +1515,18 @@ local function Start(tries)
 end
 
 -- Most events just mean "something may have changed": one check a couple of seconds after
--- the last of them, however many fire (looting fires PLAYER_MONEY over and over).
-local checkPending = false
+-- the first of them, however many fire (looting fires PLAYER_MONEY over and over, and the
+-- game's achievement criteria update on nearly every kill), and never more often than every
+-- MIN_GAP seconds, so grinding doesn't run a full check every two seconds.
+local checkPending, lastCheck = false, -1000
+local MIN_GAP = 8
 local function QueueCheck()
     if not started or checkPending then return end
     checkPending = true
-    C_Timer.After(2, function()
+    local wait = math.max(2, lastCheck + MIN_GAP - GetTime())
+    C_Timer.After(wait, function()
         checkPending = false
+        lastCheck = GetTime()
         OA.CheckAll()
     end)
 end
@@ -1448,16 +1554,24 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LOGIN" then
         C_Timer.After(5, Start)
     elseif event == "PLAYER_GUILD_UPDATE" then
-        if IsInGuild() then
-            C_Timer.After(3, Start)
-        else
-            -- Left the guild: forget everything about it until the next one.
-            started = false
-            wipe(roster)
-            OA.rosterLoaded = false
-            OA.rosterVersion = OA.rosterVersion + 1
-            OA.FireUpdate()
-        end
+        -- The game can say "not in a guild" for a moment (loading screens, guild changes), so
+        -- only act once it has said the same thing for a few seconds.
+        guildCheck = guildCheck + 1
+        local mine = guildCheck
+        C_Timer.After(IsInGuild() and 3 or 5, function()
+            if mine ~= guildCheck then return end
+            local key = IsInGuild() and OA.GuildKey()
+            if started and key == startedFor then return end -- nothing really changed
+            if started or not IsInGuild() then
+                -- Left (or moved to another guild): forget the old guild's roster.
+                started, startedFor = false, nil
+                wipe(roster)
+                OA.rosterLoaded = false
+                OA.rosterVersion = OA.rosterVersion + 1
+                OA.FireUpdate()
+            end
+            if IsInGuild() then Start() end
+        end)
     elseif event == "GUILD_ROSTER_UPDATE" then
         QueueRoster()
     elseif event == "CHAT_MSG_ADDON" then

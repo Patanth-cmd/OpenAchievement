@@ -103,8 +103,8 @@ local function Create()
         self:UnlockHighlight()
         self:SetScript("OnUpdate", nil)
     end)
-    b:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 8, -7) end)
-    b:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 7, -6) end)
+    b:SetScript("OnMouseDown", function() icon:SetPoint("TOPLEFT", 7, -6) end)
+    b:SetScript("OnMouseUp", function() icon:SetPoint("TOPLEFT", 6, -5) end) -- back where it started
 
     button = b
     Place()

@@ -392,6 +392,11 @@ local function FeedLine(e)
     local today = date("%Y%m%d", e.t) == date("%Y%m%d")
     local ts = date(today and "%H:%M" or "%b %d", e.t)
     local def = OA.byId[e.id]
+    -- A secret one I haven't found myself stays a secret (no name, no link).
+    if def.secret and not OA.IsEarnedRec(OA.GetRecord(OA.Me(), def.id)) then
+        return ("%s[%s]|r %s%s|r found %sa secret achievement|r %s(%d)|r"):format(
+            MUTED_HEX, ts, ClassHex(e.name), OA.ShortName(e.name), ACCENT_HEX, MUTED_HEX, def.points)
+    end
     local s = ("%s[%s]|r %s%s|r earned %s|Haddon:oaach:%s|h[%s]|h|r %s(%d)|r"):format(
         MUTED_HEX, ts, ClassHex(e.name), OA.ShortName(e.name), ACCENT_HEX, e.id, def.name, MUTED_HEX, def.points)
     return s
@@ -410,7 +415,10 @@ end
 
 local function FillFeed(smf, limit)
     local list = OA.GetFeed(limit)
-    local sig = #list .. ":" .. (list[1] and list[1].t or 0) .. ":" .. (next(OA.roster) and 1 or 0)
+    -- Redraw whenever a record, the roster or the achievement list changed (or the day did:
+    -- times show as "Dec 08" once they're not today).
+    local sig = table.concat({ OA.recVersion or 0, OA.rosterVersion or 0, OA.achVersion or 0,
+        limit or 0, OA.GuildData() and 1 or 0, date("%Y%m%d") }, ":")
     if smf.sig == sig then return end
     smf.sig = sig
     smf:Clear()
