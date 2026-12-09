@@ -39,6 +39,15 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
   Run all three before committing.
 - `branding/`: logo, icon, banner, social preview, screenshots. `IDEAS.md`: the feature backlog.
 
+## Current state (2026-12-08)
+- 0.1.2 is released on CurseForge and GitHub. It was confirmed running in game: Feats and
+  Holidays show, and the Onyxia attunement (quest 6502/6602) unlocked correctly.
+- main holds **0.1.3 (unreleased)**: the code-review fixes listed in CHANGELOG.md. The toc still
+  says 0.1.2; bump it when releasing.
+- The repo is public. The README screenshots are current (0.1.2 UI).
+- Owner to-dos: upload `branding/social/OpenAchievement-social-1280x640.png` as the GitHub social
+  preview, and add the screenshots to CurseForge's Images.
+
 ## Open items
 - Unverified game ids: confirm them in game with `/oa quests` and `/oa debug`.
   - Attunement quests: 6502/6602, 7848, 7761, 4743, 9121-9123.
