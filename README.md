@@ -8,15 +8,15 @@ A retail-style achievement system for **WoW: Forever**, shared with your guild. 
 achievements by playing, and guildmates running the addon see each other's progress, a live guild feed
 and a leaderboard.
 
-> **Status:** early release, not yet tested widely in game. Bug reports are very welcome.
+> **Status:** early release. Bug reports and ideas are very welcome in [Issues](https://github.com/Patanth-cmd/OpenAchievement/issues).
 
 <p align="center">
   <img src="branding/screenshots/1-summary.png" alt="Summary page" width="49%">
   <img src="branding/screenshots/2-leveling.png" alt="Leveling category" width="49%">
 </p>
 <p align="center">
-  <img src="branding/screenshots/3-reputation.png" alt="Reputation category" width="49%">
-  <img src="branding/screenshots/4-collections.png" alt="Collections category" width="49%">
+  <img src="branding/screenshots/3-collections.png" alt="Collections category" width="49%">
+  <img src="branding/screenshots/4-professions.png" alt="Professions category" width="49%">
 </p>
 
 ## Install
