@@ -242,6 +242,21 @@ local filterMode = "all"
 local FILTER_NEXT = { all = "earned", earned = "todo", todo = "all" }
 local FILTER_LABEL = { all = "All", earned = "Earned", todo = "Not earned" }
 
+-- Each achievement's searchable text, lowercased once (until the achievement list changes).
+local searchKeys, searchKeysFor = {}, nil
+local function SearchKey(def)
+    if searchKeysFor ~= OA.achVersion then
+        wipe(searchKeys)
+        searchKeysFor = OA.achVersion
+    end
+    local k = searchKeys[def]
+    if not k then
+        k = (def.name .. "\n" .. (def.desc or "") .. "\n" .. (def.group or "")):lower()
+        searchKeys[def] = k
+    end
+    return k
+end
+
 local function PassesFilter(def, rec)
     -- Zones with no quests for this character aren't shown.
     if OA.Unavailable and not OA.IsEarnedRec(rec) and OA.Unavailable(def) then return false end
@@ -388,12 +403,15 @@ end
 -------------------------------------------------------------------------------
 -- Guild feed (IRC-style lines)
 -------------------------------------------------------------------------------
-local function FeedLine(e)
-    local today = date("%Y%m%d", e.t) == date("%Y%m%d")
-    local ts = date(today and "%H:%M" or "%b %d", e.t)
+-- A secret one I haven't found myself stays a secret (no name, no link).
+local function FeedHidden(def)
+    return def.secret and not OA.IsEarnedRec(OA.GetRecord(OA.Me(), def.id))
+end
+
+local function FeedLine(e, today)
+    local ts = date(date("%Y%m%d", e.t) == today and "%H:%M" or "%b %d", e.t)
     local def = OA.byId[e.id]
-    -- A secret one I haven't found myself stays a secret (no name, no link).
-    if def.secret and not OA.IsEarnedRec(OA.GetRecord(OA.Me(), def.id)) then
+    if FeedHidden(def) then
         return ("%s[%s]|r %s%s|r found %sa secret achievement|r %s(%d)|r"):format(
             MUTED_HEX, ts, ClassHex(e.name), OA.ShortName(e.name), ACCENT_HEX, MUTED_HEX, def.points)
     end
@@ -402,35 +420,71 @@ local function FeedLine(e)
     return s
 end
 
+-- What a drawn line shows: a line whose key is unchanged needn't be drawn again.
+local function FeedKey(e)
+    return e.name .. "\1" .. e.id .. "\1" .. e.t .. (FeedHidden(OA.byId[e.id]) and "\1s" or "")
+end
+
 local function MarkFeedSeen()
-    local newest = OA.GetFeed(1)[1]
+    local newest = OA.FeedNewest()
     if newest and OA.db then OA.db.settings.feedSeen = newest.t end
 end
 
 local function FeedUnread()
-    local newest = OA.GetFeed(1)[1]
+    local newest = OA.FeedNewest()
     return newest ~= nil and OA.db ~= nil and newest.name ~= OA.Me()
         and newest.t > (OA.db.settings.feedSeen or 0)
 end
 
+-- How many of the new keys (oldest first) are already drawn at the bottom of the box, so
+-- only the rest need adding; nil when the drawn lines don't line up (redraw them all).
+local function FeedDrawn(old, keys)
+    local m = old and #old or 0
+    if m == 0 then return nil end
+    local j
+    for i = #keys, 1, -1 do
+        if keys[i] == old[m] then j = i break end
+    end
+    if not j then return nil end
+    for i = 1, math.min(m, j) - 1 do
+        if keys[j - i] ~= old[m - i] then return nil end
+    end
+    return j
+end
+
 local function FillFeed(smf, limit)
-    local list = OA.GetFeed(limit)
-    -- Redraw whenever a record, the roster or the achievement list changed (or the day did:
-    -- times show as "Dec 08" once they're not today).
+    -- Look again whenever a record, the roster or the achievement list changed (or the day
+    -- did: times show as "Dec 08" once they're not today).
+    local today = date("%Y%m%d")
     local sig = table.concat({ OA.recVersion or 0, OA.rosterVersion or 0, OA.achVersion or 0,
-        limit or 0, OA.GuildData() and 1 or 0, date("%Y%m%d") }, ":")
+        limit or 0, OA.GuildData() and 1 or 0, today }, ":")
     if smf.sig == sig then return end
     smf.sig = sig
-    smf:Clear()
     if not OA.GuildData() then
+        smf:Clear()
+        smf.keys = nil
         smf:AddMessage(MUTED_HEX .. "-- join the guild to see the feed --|r")
         return
     end
+    local list = OA.GetFeed(limit)
+    local keys = {}
+    for i = #list, 1, -1 do keys[#keys + 1] = FeedKey(list[i]) end
+    -- Usually something new arrived at the bottom: add just that, and leave the rest (and
+    -- the reader's scroll position) alone. A new day or a roster change (names and class
+    -- colours) redraws everything.
+    local drawn = smf.day == today and smf.roster == OA.rosterVersion and FeedDrawn(smf.keys, keys)
+    if drawn then
+        for i = drawn + 1, #keys do smf:AddMessage(FeedLine(list[#list - i + 1], today)) end
+        smf.keys = keys
+        return
+    end
+    smf:Clear()
+    smf.keys, smf.day, smf.roster = keys, today, OA.rosterVersion
     smf:AddMessage(MUTED_HEX .. "-- now talking in " .. ACCENT_HEX .. "#openachievement|r" .. MUTED_HEX .. " --|r")
     if #list == 0 then
         smf:AddMessage(MUTED_HEX .. "-- no achievements yet. be the first! --|r")
     end
-    for i = #list, 1, -1 do smf:AddMessage(FeedLine(list[i])) end
+    for i = #list, 1, -1 do smf:AddMessage(FeedLine(list[i], today)) end
     smf:ScrollToBottom()
 end
 
@@ -491,14 +545,16 @@ local function Pool(make)
         it:ClearAllPoints()
         it:Show()
         return it
-    end
+    end, p
+end
+
+local function Release(p)
+    for _, it in ipairs(p.items) do it:Hide() end
+    p.used = 0
 end
 
 local function ReleaseAll()
-    for _, p in ipairs(pools) do
-        for _, it in ipairs(p.items) do it:Hide() end
-        p.used = 0
-    end
+    for _, p in ipairs(pools) do Release(p) end
 end
 
 local AcquireHeader = Pool(function()
@@ -774,9 +830,10 @@ end
 -------------------------------------------------------------------------------
 -- Leaderboard rows
 -------------------------------------------------------------------------------
-local AcquireRow = Pool(function()
+local BOARD_ROW_H, BOARD_TOP = 28, 20
+local AcquireRow, rowPool = Pool(function()
     local r = CreateFrame("Button", nil, content)
-    r:SetSize(CW, 28)
+    r:SetSize(CW, BOARD_ROW_H)
     r.bg = Tex(r, "BACKGROUND", 1, 1, 1, 0.02)
     r.bg:SetAllPoints()
     local hl = Tex(r, "HIGHLIGHT", A.r, A.g, A.b, 0.10)
@@ -1003,9 +1060,7 @@ local function DrawSearch(text, name, isMe)
         local first = true
         for _, def in ipairs(CAT_DEFS[cat] or {}) do
             local rec = m[def.id]
-            if not Hidden(def, rec) and PassesFilter(def, rec)
-                and (def.name:lower():find(needle, 1, true) or (def.desc or ""):lower():find(needle, 1, true)
-                     or (def.group or ""):lower():find(needle, 1, true)) then
+            if SearchKey(def):find(needle, 1, true) and not Hidden(def, rec) and PassesFilter(def, rec) then
                 if first then
                     y = SectionHeader(cat, y + (y > 0 and 8 or 2))
                     first = false
@@ -1249,54 +1304,73 @@ end
 
 local RANK_COLORS = { { 1, 0.82, 0 }, { 0.78, 0.8, 0.85 }, { 0.8, 0.5, 0.25 } }
 
-local function DrawBoard()
-    local seen = {}
+-- Everyone in the guild, best first. Sorted again only when a record, the roster or the
+-- achievement list changed (someone coming online only changes how a row is drawn).
+local boardList, boardSig = {}, nil
+local function BoardList()
     local gd = OA.GuildData()
+    local sig = table.concat({ tostring(gd), OA.recVersion or 0, OA.rosterVersion or 0, OA.achVersion or 0 }, ":")
+    if sig == boardSig then return boardList end
+    boardSig = sig
+    local seen = {}
     if gd then
         for name in pairs(gd.members) do
             if OA.IsMember(name) then seen[name] = true end
         end
     end
     for name in pairs(OA.roster) do seen[name] = true end
-
-    local list = {}
+    boardList = {}
     for name in pairs(seen) do
         local pts, n = OA.MemberStats(name)
-        list[#list + 1] = { name = name, pts = pts, n = n }
+        boardList[#boardList + 1] = { name = name, pts = pts, n = n }
     end
-    table.sort(list, function(a, b)
+    table.sort(boardList, function(a, b)
         if a.pts ~= b.pts then return a.pts > b.pts end
         return a.name < b.name
     end)
+    return boardList
+end
 
+local function FillRow(r, i, e)
+    r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(BOARD_TOP + (i - 1) * BOARD_ROW_H))
+    r.member = e.name
+    r.bg:SetAlpha(i % 2 == 0 and 1 or 0)
+    r.rank:SetText(i .. ".")
+    local rc = RANK_COLORS[i]
+    if rc then r.rank:SetTextColor(rc[1], rc[2], rc[3]) else Color(r.rank, C.textDesc) end
+    local info = OA.roster[e.name]
+    local shown = ClassHex(e.name) .. OA.ShortName(e.name) .. "|r"
+    shown = shown .. MUTED_HEX .. "  " .. OA.TitleFor(e.pts) .. "|r"
+    if e.name == OA.Me() then shown = shown .. MUTED_HEX .. " (you)|r" end
+    if info and not info.online then shown = shown .. MUTED_HEX .. " - offline|r" end
+    r.name:SetText(shown)
+    local total = #OA.ACHIEVEMENTS
+    r.bar:SetProgress(e.n, total, "")
+    r.count:SetText(e.n .. " / " .. total)
+    Color(r.count, C.textDesc)
+    r.points:SetText(e.pts)
+    r.points:SetTextColor(A.r, A.g, A.b)
+end
+
+-- Only the rows in view exist (a big guild has hundreds): drawn again as the page scrolls.
+local function PlaceBoardRows()
+    Release(rowPool)
+    local list = boardList
+    local top = scroll:GetVerticalScroll() or 0
+    local h = scroll:GetHeight() or 0
+    if h <= 0 then h = FRAME_H end
+    local first = math.max(1, math.floor((top - BOARD_TOP) / BOARD_ROW_H) + 1)
+    local last = math.min(#list, math.floor((top + h - BOARD_TOP) / BOARD_ROW_H) + 1)
+    for i = first, last do FillRow(AcquireRow(), i, list[i]) end
+end
+
+local function DrawBoard()
+    local list = BoardList()
     Note("MEMBER", 44, 2, C.textMuted)
     Note("ACHIEVEMENTS", 290, 2, C.textMuted)
     Note("POINTS", CW - 10, 2, C.textMuted, true)
-
-    local y = 20
-    local total = #OA.ACHIEVEMENTS
-
-    for i, e in ipairs(list) do
-        local r = AcquireRow()
-        r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-        r.member = e.name
-        r.bg:SetAlpha(i % 2 == 0 and 1 or 0)
-        r.rank:SetText(i .. ".")
-        local rc = RANK_COLORS[i]
-        if rc then r.rank:SetTextColor(rc[1], rc[2], rc[3]) else Color(r.rank, C.textDesc) end
-        local info = OA.roster[e.name]
-        local shown = ClassHex(e.name) .. OA.ShortName(e.name) .. "|r"
-        shown = shown .. MUTED_HEX .. "  " .. OA.TitleFor(e.pts) .. "|r"
-        if e.name == OA.Me() then shown = shown .. MUTED_HEX .. " (you)|r" end
-        if info and not info.online then shown = shown .. MUTED_HEX .. " - offline|r" end
-        r.name:SetText(shown)
-        r.bar:SetProgress(e.n, total, "")
-        r.count:SetText(e.n .. " / " .. total)
-        Color(r.count, C.textDesc)
-        r.points:SetText(e.pts)
-        r.points:SetTextColor(A.r, A.g, A.b)
-        y = y + 28
-    end
+    PlaceBoardRows()
+    local y = BOARD_TOP + #list * BOARD_ROW_H
     if #list == 0 then
         Note("No guild members found yet.", 6, y, C.textMuted)
         y = y + 24
@@ -1791,14 +1865,27 @@ local function Build()
         self:ClearFocus()
     end)
     search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    search:SetScript("OnTextChanged", function(self)
+    -- Searched once typing pauses (not on every key), or at once when cleared.
+    local typed = 0
+    local function ApplySearch(self)
         local t = (self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        self.hint:SetShown(self:GetText() == "")
         if t ~= searchText then
             searchText = t
             scroll:SetVerticalScroll(0)
             OA.UI_Refresh()
         end
+    end
+    search:SetScript("OnTextChanged", function(self)
+        self.hint:SetShown(self:GetText() == "")
+        typed = typed + 1
+        if (self:GetText() or "") == "" then
+            ApplySearch(self)
+            return
+        end
+        local mine = typed
+        C_Timer.After(0.15, function()
+            if mine == typed then ApplySearch(self) end
+        end)
     end)
     f.search = search
 
@@ -1846,6 +1933,9 @@ local function Build()
     content = CreateFrame("Frame", nil, scroll)
     content:SetSize(CW, 1)
     scroll:SetScrollChild(content)
+    scroll:HookScript("OnVerticalScroll", function()
+        if view == "board" and f:IsShown() then PlaceBoardRows() end
+    end)
 
     feedPage = CreateFrame("Frame", nil, cc)
     feedPage:SetPoint("TOPLEFT", 10, -70)
@@ -2189,6 +2279,7 @@ end
 -------------------------------------------------------------------------------
 local toast
 local toastQueue = {}
+local TOAST_Y, TOAST_IN = -150, 0.25
 
 local function ShowNextToast()
     local item = table.remove(toastQueue, 1)
@@ -2210,8 +2301,8 @@ local function ShowNextToast()
         toast.name:SetText(def.name)
         toast.points:SetText(def.points)
     end
-    toast.elapsed = 0
-    toast:SetAlpha(1)
+    toast.elapsed, toast.settled = 0, false
+    toast:SetAlpha(0)
     toast:Show()
     if not item.more then pcall(PlaySound, 888) end -- level-up fanfare
 end
@@ -2221,7 +2312,7 @@ function OA.ShowToast(def, head)
     if not toast then
         toast = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
         toast:SetSize(320, 64)
-        toast:SetPoint("TOP", 0, -150)
+        toast:SetPoint("TOP", 0, TOAST_Y)
         toast:SetFrameStrata("DIALOG")
         Panel(toast, { 0.09, 0.09, 0.12, 0.97 }, 0.8)
         toast:SetBackdropBorderColor(A.r, A.g, A.b, 0.5)
@@ -2255,6 +2346,17 @@ function OA.ShowToast(def, head)
 
         toast:SetScript("OnUpdate", function(self, elapsed)
             self.elapsed = self.elapsed + elapsed
+            if self.elapsed < TOAST_IN then
+                -- Fades in while sliding down into place (eased, so it settles softly).
+                local p = self.elapsed / TOAST_IN
+                p = 1 - (1 - p) * (1 - p)
+                self:SetAlpha(p)
+                self:SetPoint("TOP", 0, TOAST_Y + 14 * (1 - p))
+            elseif not self.settled then
+                self.settled = true
+                self:SetAlpha(1)
+                self:SetPoint("TOP", 0, TOAST_Y)
+            end
             if self.elapsed > 5 then
                 local a = 1 - (self.elapsed - 5)
                 if a <= 0 then

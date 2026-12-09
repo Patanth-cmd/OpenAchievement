@@ -13,6 +13,18 @@
 - Lighter: full checks at most every 8 seconds while grinding, zone data re-read at most once
   a minute while questing, and pages only redraw when the guild roster really changed.
 - The minimap icon no longer shifts by a pixel after the first click.
+- Smoother, especially in big guilds:
+  - Zone achievements no longer keep asking Legacy Forever while Questie is loading (or Quests
+    isn't ticked), and zones are refreshed a few at a time in the background instead of all
+    at once, so questing doesn't hitch every few minutes.
+  - The leaderboard only draws the rows in view, so it opens and scrolls quickly even with
+    hundreds of members, and isn't re-sorted when someone just logs on or off.
+  - The guild feed keeps only its newest 150 lines, and the feed window adds new lines at
+    the bottom instead of redrawing everything (your scroll position stays put).
+  - The Summary page keeps the weekly goal and "Almost There" between changes, and Legacy
+    progress is read at most every 10 seconds while fighting.
+  - Search waits for a pause in typing before searching.
+- Achievement pop-ups fade and slide in instead of appearing abruptly.
 
 ## 0.1.2 (2026-12-08)
 - 35 new achievements: a Feats page (travel, combat, trade, secret mishaps, low-death

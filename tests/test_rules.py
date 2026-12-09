@@ -97,6 +97,8 @@ def check(name, cond):
 
 lua = rt.eval
 
+lua(r'function(OA) REAL_ZONE_PROGRESS = OA.ZoneProgress end')(OA)  # test 1 replaces it
+
 # ---------------------------------------------------------------- 1. zone counts
 zone = lua(r'''function(OA, mode)
   local def
@@ -419,6 +421,86 @@ days = lua(r'''function(OA)
   return first .. "," .. other .. "," .. tostring(c.dayCount)
 end''')(OA)
 check(f"days: old count goes to the current guild, a new guild starts at 0 ({days})", days == "12,0,nil")
+
+# ---------------------------------------------------------------- performance review
+zc = lua(r"""function(OA)
+  local ZP = REAL_ZONE_PROGRESS
+  local reads, checks = 0, 0
+  local qs, done = "loading", 2
+  LegacyForever = { API = { ZoneSummary = function(map)
+    reads = reads + 1
+    return { questsStatus = qs, categories = { { key = "quests", done = done, total = 5 }, { key = "areas", done = 1, total = 4 } } }
+  end } }
+  local realQC = OA.QueueCheck
+  OA.QueueCheck = function() checks = checks + 1 end
+  local out = {}
+  -- Unknown (Questie loading): asked once, not once per call, until RETRY passes.
+  for _ = 1, 50 do ZP(9001, "quests") end
+  out[#out + 1] = reads
+  ADVANCE(CLOCK + 16); ZP(9001, "quests")
+  out[#out + 1] = reads
+  -- Known: kept.
+  qs = "ready"
+  ADVANCE(CLOCK + 16)
+  local z = ZP(9001, "quests")
+  for _ = 1, 20 do ZP(9001, "quests") end
+  out[#out + 1] = (z and z.done or "nil") .. ":" .. reads
+  -- Stale after a while: the kept answer is used and read again in the background.
+  done = 3
+  ADVANCE(CLOCK + 301)
+  local stale = ZP(9001, "quests")
+  out[#out + 1] = stale.done .. ":" .. reads
+  ADVANCE(CLOCK + 1)
+  local fresh = ZP(9001, "quests")
+  out[#out + 1] = fresh.done .. ":" .. reads .. ":" .. checks
+  OA.QueueCheck = realQC
+  LegacyForever = nil
+  return table.concat(out, ",")
+end""")(OA)
+check(f"zones: unknown asked again only after a while, known kept, stale re-read in the background ({zc})",
+      zc == "1,2,2:3,2:3,3:4:1")
+
+fc = lua(r"""function(OA)
+  local now = GetServerTime()
+  local ids = {}
+  for i, def in ipairs(OA.ACHIEVEMENTS) do if i <= 100 then ids[#ids + 1] = def.id end end
+  GD.members = { ["Al Jones"] = {}, ["Bob Smith"] = {}, [OA.Me()] = {} }
+  local all = {}
+  local who = { "Al Jones", "Bob Smith", OA.Me() }
+  for k, name in ipairs(who) do
+    for i, id in ipairs(ids) do
+      local t = now - ((i * 7 + k * 13) % 251) * 60  -- shuffled times, with ties
+      GD.members[name][id] = { t = t }
+      all[#all + 1] = { name = name, id = id, t = t, order = OA.byId[id].order }
+    end
+  end
+  OA.recVersion = OA.recVersion + 1
+  table.sort(all, function(a, b)
+    if a.t ~= b.t then return a.t > b.t end
+    if a.name ~= b.name then return a.name < b.name end
+    return a.order < b.order
+  end)
+  local got = OA.GetFeed(500)
+  if #got ~= OA.FEED_MAX then return "size " .. #got end
+  for i = 1, #got do
+    if got[i].name ~= all[i].name or got[i].id ~= all[i].id then return "differs at " .. i end
+  end
+  if OA.FeedNewest() ~= got[1] then return "newest" end
+  return "ok"
+end""")(OA)
+check(f"feed keeps exactly the newest entries, in order, out of many ({fc})", fc == "ok")
+
+wc = lua(r"""function(OA)
+  local ws = OA._WeekStart(GetServerTime())
+  GD.members = { ["Al Jones"] = {} }
+  OA.recVersion = OA.recVersion + 1
+  local a = OA.WeeklyGoal()
+  GD.members["Al Jones"].lvl10 = { t = ws + 60 }
+  OA.recVersion = OA.recVersion + 1
+  local b = OA.WeeklyGoal()
+  return a .. "," .. b
+end""")(OA)
+check(f"weekly goal is worked out again when a record changes ({wc})", wc == "0,1")
 
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

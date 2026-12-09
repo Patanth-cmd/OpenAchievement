@@ -38,9 +38,15 @@ local function WeekStart(now)
 end
 OA._WeekStart = WeekStart
 
+-- Kept until a record, the roster or the achievement list changes (or ten minutes pass):
+-- the summary asks on every redraw, and this walks every member's records.
+local weekly, weeklySig = nil, nil
 function OA.WeeklyGoal()
     local gd = OA.GuildData()
     local now = GetServerTime()
+    local sig = table.concat({ tostring(gd), OA.recVersion or 0, OA.rosterVersion or 0, OA.achVersion or 0,
+        math.floor(now / 600) }, ":")
+    if weekly and sig == weeklySig then return unpack(weekly, 1, 5) end
     local thisWeek = WeekStart(now)
     local lastWeek = WeekStart(thisWeek - 3 * 86400)
     local cur, prev, by = 0, 0, {}
@@ -65,6 +71,7 @@ function OA.WeeklyGoal()
     for name, n in pairs(by) do
         if n > topN or (n == topN and top and name < top) then top, topN = name, n end
     end
+    weekly, weeklySig = { cur, goal, top, topN, thisWeek + 7 * 86400 }, sig
     return cur, goal, top, topN, thisWeek + 7 * 86400
 end
 
@@ -72,8 +79,14 @@ end
 -- My closest unearned achievements: the furthest along by fraction, with real progress
 -- (something done, more than one step). Secret and unavailable ones are left out.
 -------------------------------------------------------------------------------
+-- Progress only moves between checks (CheckAll bumps OA.checkVersion), so the list is kept
+-- until the next check, or until a record or the achievement list changes.
+local almost, almostSig = nil, nil
 function OA.AlmostThere(limit)
     local gd = OA.GuildData()
+    local sig = table.concat({ tostring(gd), OA.checkVersion or 0, OA.recVersion or 0, OA.achVersion or 0,
+        limit or 3 }, ":")
+    if almost and sig == almostSig then return almost end
     local mine = gd and gd.members[OA.Me()] or {}
     local list = {}
     for _, def in ipairs(OA.ACHIEVEMENTS) do
@@ -90,6 +103,7 @@ function OA.AlmostThere(limit)
         return a.def.points > b.def.points
     end)
     for i = #list, (limit or 3) + 1, -1 do list[i] = nil end
+    almost, almostSig = list, sig
     return list
 end
 

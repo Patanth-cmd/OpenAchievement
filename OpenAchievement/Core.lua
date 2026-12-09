@@ -421,11 +421,27 @@ local function SortFeed(a, b)
     return a.order < b.order
 end
 
--- Everything current guild members earned, newest first: { name, id, t, order }. Catch-up
--- records (progress from before someone installed the addon, whether or not the game gave
--- it a date) are left out: they aren't news, and would bury the feed the day someone installs. The sorted list is rebuilt
--- only when a record, the achievement list or the guild's membership changed.
+-- What current guild members earned, newest first: { name, id, t, order }, at most FEED_MAX
+-- (more is never shown). Catch-up records (progress from before someone installed the addon,
+-- whether or not the game gave it a date) are left out: they aren't news, and would bury the
+-- feed the day someone installs. The list is rebuilt only when a record, the achievement list
+-- or the guild's membership changed, and keeps only the newest entries as it goes, so a big
+-- guild's thousands of records aren't all copied and sorted on every change.
+local FEED_MAX = 150
+OA.FEED_MAX = FEED_MAX
 local feedCache, feedGd, feedRec, feedAch, feedRoster = {}, nil, -1, -1, -1
+
+-- Into the sorted list at its place; the oldest falls off past FEED_MAX.
+local function FeedInsert(e)
+    local lo, hi = 1, #feedCache + 1
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if SortFeed(feedCache[mid], e) then lo = mid + 1 else hi = mid end
+    end
+    table.insert(feedCache, lo, e)
+    if #feedCache > FEED_MAX then feedCache[#feedCache] = nil end
+end
+
 function OA.GetFeed(limit)
     local gd = OA.GuildData()
     if not gd then return {} end
@@ -434,19 +450,29 @@ function OA.GetFeed(limit)
         wipe(feedCache)
         for name, m in pairs(gd.members) do
             if OA.IsMember(name) then
-            for id, rec in pairs(m) do
-                local def = OA.byId[id]
-                if def and rec.t and not rec.old and not rec.dated then
-                    feedCache[#feedCache + 1] = { name = name, id = id, t = rec.t, order = def.order }
+                for id, rec in pairs(m) do
+                    local def = OA.byId[id]
+                    if def and rec.t and not rec.old and not rec.dated then
+                        local last = feedCache[FEED_MAX]
+                        -- Full, and older than the oldest kept: not shown, so not even made.
+                        if not (last and rec.t < last.t) then
+                            local e = { name = name, id = id, t = rec.t, order = def.order }
+                            if not last or SortFeed(e, last) then FeedInsert(e) end
+                        end
+                    end
                 end
             end
-            end
         end
-        table.sort(feedCache, SortFeed)
     end
     local out = {}
     for i = 1, math.min(limit or 50, #feedCache) do out[i] = feedCache[i] end
     return out
+end
+
+-- The newest feed entry, or nil (without copying the list).
+function OA.FeedNewest()
+    OA.GetFeed(0)
+    return feedCache[1]
 end
 
 -- One member's earned achievements, newest first.
@@ -1439,6 +1465,7 @@ function OA.CheckAll(silent)
         OA.Print(("%d achievement%s unlocked from your past progress. Type /oa to see them."):format(
             caughtUp, caughtUp == 1 and "" or "s"))
     end
+    OA.checkVersion = (OA.checkVersion or 0) + 1 -- progress may have moved (Guild.lua's caches)
     if OA.RefreshTracker then OA.RefreshTracker() end
 end
 

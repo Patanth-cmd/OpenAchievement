@@ -13,13 +13,20 @@ local _, OA = ...
 -- and Areas need to be ticked there. Without it, these achievements show no progress.
 --
 -- Each zone is read once and kept. Progress only happens where you are, so when Legacy
--- Forever says something changed only the current zone is read again; a turned-in quest
--- (it may belong to another zone) refreshes them all within a minute, and otherwise they're
--- all read again every few minutes.
+-- Forever says something changed only the current zone is read again. A turned-in quest (it
+-- may belong to another zone) marks every zone stale within a minute, and otherwise they all
+-- go stale every few minutes. A stale zone keeps its answer and is read again in the
+-- background, a few zones per frame, so no single frame reads all of them.
+-- An unknown answer (Questie still loading, Quests not ticked) is asked again at most every
+-- RETRY seconds, or as soon as Legacy Forever says something changed.
 -------------------------------------------------------------------------------
-local cache = {}           -- [map] = { quests = {done,total}|false, areas = ... }
-local fullAt = 0           -- GetTime() of the last full refresh
+local cache = {}           -- [map] = { quests = {done,total}|false, areas = ..., at = GetTime() }
+local fullAt = 0           -- GetTime() of the last "everything is stale"
+local staleBefore = 0      -- answers read before this are stale
 local FULL_EVERY = 300
+local RETRY = 15
+local PER_TICK = 3         -- stale zones read again per frame
+local retry = { quests = {}, areas = {} } -- [key][map] = GetTime() to ask an unknown again
 local problem = {}         -- [key] = why there's no answer, for tooltips
 
 local function API()
@@ -76,28 +83,80 @@ local function Read(map)
     return { quests = Category(s, "quests"), areas = Category(s, "areas") }
 end
 
+local function Same(a, b)
+    if a == b then return true end
+    return type(a) == "table" and type(b) == "table" and a.done == b.done and a.total == b.total
+end
+
+-- Stale zones, read again in the background.
+local queue, queued, pumping, moved = {}, {}, false, false
+local function Pump()
+    for _ = 1, PER_TICK do
+        local map = table.remove(queue, 1)
+        if not map then break end
+        queued[map] = nil
+        local z = cache[map]
+        if z then
+            local fresh = Read(map)
+            if fresh then
+                for _, k in ipairs({ "quests", "areas" }) do
+                    if fresh[k] ~= nil and not Same(z[k], fresh[k]) then
+                        z[k] = fresh[k]
+                        moved = true
+                    end
+                end
+            end
+            z.at = GetTime()
+        end
+    end
+    if #queue > 0 then
+        C_Timer.After(0, Pump)
+        return
+    end
+    pumping = false
+    if moved then
+        -- Something moved: look at the achievements again (debounced), and redraw.
+        moved = false
+        if OA.QueueCheck then OA.QueueCheck() end
+        if OA.FireUpdate then OA.FireUpdate() end
+    end
+end
+
+local function Queue(map)
+    if queued[map] then return end
+    queued[map] = true
+    queue[#queue + 1] = map
+    if not pumping then
+        pumping = true
+        C_Timer.After(0, Pump)
+    end
+end
+
 -- { done, total } or nil, then true when the zone has none of it for me.
 function OA.ZoneProgress(map, key)
     local now = GetTime()
     if now - fullAt > FULL_EVERY then
         fullAt = now
-        wipe(cache)
+        staleBefore = now
     end
     local z = cache[map]
-    if not z or z[key] == nil then
-        -- Unknown answers are asked again next time; known ones are kept.
+    if z and z[key] ~= nil then
+        if z.at < staleBefore then Queue(map) end -- the answer kept meanwhile
+    elseif (retry[key][map] or 0) <= now then
         local fresh = Read(map)
         if fresh then
             z = z or {}
-            for k, v in pairs(fresh) do
-                if v ~= nil then z[k] = v end
-            end
+            for k, v in pairs(fresh) do z[k] = v end
+            z.at = now
             cache[map] = z
         end
+        -- Still unknown: don't ask again for a while (a check asks about every zone).
+        retry[key][map] = not (z and z[key] ~= nil) and now + RETRY or nil
     end
     local v = z and z[key]
     return v or nil, v == false
 end
+OA._ZoneQueue = queue -- for tests
 
 -- What each zone achievement kind reads.
 local KEY = {
@@ -201,6 +260,8 @@ P.lore, P.explorer = AllZones, AllZones
 local function CurrentZoneChanged()
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if map then cache[map] = nil end
+    -- Whatever was unknown may be known now (Questie finished loading, a box was ticked).
+    wipe(retry.quests); wipe(retry.areas)
     if OA.QueueCheck then OA.QueueCheck() end
 end
 
@@ -217,8 +278,8 @@ ev:SetScript("OnEvent", function(_, event)
         end
     else
         -- The game records the quest a moment later. It may be any zone's quest: the zone I'm
-        -- in is read again now, and every zone within the next minute (at most once a minute
-        -- while questing, instead of reading all of them on every turn-in).
+        -- in is read again now, and every zone goes stale within the next minute (at most once
+        -- a minute while questing, instead of reading all of them on every turn-in).
         C_Timer.After(1, function()
             fullAt = math.min(fullAt, GetTime() - FULL_EVERY + 60)
             CurrentZoneChanged()

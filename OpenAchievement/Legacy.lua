@@ -138,6 +138,10 @@ end
 local structure          -- { order = {group...}, groups = {[group] = {list = {entry...}}} }
 local statusDirty = true
 local overview
+-- CRITERIA_UPDATE fires on nearly every kill, so a change it reports is read at most every
+-- STATUS_EVERY seconds; a challenge completed (ACHIEVEMENT_EARNED) is read right away.
+local STATUS_EVERY = 10
+local statusAt, statusNow = -1000, false
 
 -- Day the game says it was completed, as noon of that day (it has no time of day).
 local function GameDate(month, day, year)
@@ -237,8 +241,9 @@ function OA.LegacyOverview(withCriteria)
         if not structure then return nil end
         statusDirty = true
     end
-    if statusDirty or not overview then
-        statusDirty = false
+    if not overview or statusNow or (statusDirty and GetTime() - statusAt >= STATUS_EVERY) then
+        statusDirty, statusNow = false, false
+        statusAt = GetTime()
         critsDirty = true
         RefreshStatus()
     end
@@ -378,7 +383,8 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ACHIEVEMENT_EARNED")
 ev:RegisterEvent("CRITERIA_UPDATE")
-ev:SetScript("OnEvent", function()
+ev:SetScript("OnEvent", function(_, event)
     statusDirty = true
+    if event == "ACHIEVEMENT_EARNED" then statusNow = true end
     if added and OA.QueueCheck then OA.QueueCheck() end
 end)
