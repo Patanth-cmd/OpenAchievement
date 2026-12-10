@@ -422,6 +422,23 @@ days = lua(r'''function(OA)
 end''')(OA)
 check(f"days: old count goes to the current guild, a new guild starts at 0 ({days})", days == "12,0,nil")
 
+dp = lua(r"""function(OA)
+  local c = OA.CharData()
+  local real = OA.GuildKey
+  OA.GuildKey = function() return "Test Guild - Horde" end
+  c.days = { ["Test Guild - Horde"] = { n = 9 } }
+  local ok, cur, goal = pcall(OA.Progress, OA.byId.days7)
+  OA.GuildKey = real
+  return tostring(ok) .. "," .. tostring(cur) .. "/" .. tostring(goal)
+end""")(OA)
+check(f"Loyalty progress reads the guild's day count without an error ({dp})", dp == "true,9/7")
+sv = lua(r"""function(OA)
+  local c = OA.CharData()
+  c.days = {}
+  return tostring(OA._Plausible("days7"))
+end""")(OA)
+check(f"restore: Loyalty taken back even though the wiped saved data has no days ({sv})", sv == "true")
+
 # ---------------------------------------------------------------- alts and account-wide Legacy
 alt = lua(r"""function(OA)
   local realGAI, realProf, realInfo, realTS = GetAchievementInfo, GetProfessions, GetProfessionInfo, C_TradeSkillUI

@@ -2393,7 +2393,8 @@ function OA.ResetUI()
         f:ClearAllPoints()
         f:SetPoint("CENTER")
     end
-    OA.db.settings.ui = {}
+    -- Emptied in place: the window keeps saving into this same table.
+    if type(OA.db.settings.ui) == "table" then wipe(OA.db.settings.ui) else OA.db.settings.ui = {} end
     OA.db.settings.uiScale = nil
 end
 

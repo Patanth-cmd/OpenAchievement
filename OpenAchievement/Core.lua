@@ -936,9 +936,13 @@ end
 -- Whether a restored record about me is believable: anything my own game data can measure
 -- (level, statistics, quests, skills...) must actually be done. Only things the game keeps
 -- no trace of (a boss kill seen live, a guild group, a chat phrase) are taken on trust.
+-- Kinds counted in my own saved data (gone when it was wiped, which is when a restore
+-- happens), so the game can't confirm them.
+local SAVED_KINDS = { days = true, counter = true, goldin = true, goldout = true }
 local function Plausible(id)
     local def = OA.byId[id]
     if not def then return true end -- a Legacy id not loaded yet: MergeRecord decides
+    if SAVED_KINDS[def.kind] then return true end
     local ok, cur, goal = pcall(OA.Progress, def)
     if ok and cur and goal and cur < goal then return false end
     return true
@@ -1306,6 +1310,8 @@ local function RepAll(def)
     return n, #list
 end
 
+local GuildDays -- days logged in with this guild (defined with TouchDay, below)
+
 -------------------------------------------------------------------------------
 -- Progress: my current value and the goal for an achievement (nil if it isn't counted,
 -- like boss kills without a statistic or saying something in chat).
@@ -1395,7 +1401,7 @@ end
 
 -- Days logged in, per guild (c.days[guildKey] = { n, last }): joining another guild starts
 -- again. The count from before this was per guild (c.dayCount) goes to the first guild seen.
-local function GuildDays()
+function GuildDays()
     local c = OA.CharData()
     local key = OA.GuildKey()
     if not key or c == nil then return nil end
