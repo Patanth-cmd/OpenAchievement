@@ -12,3 +12,5 @@ releases/
 Thumbs.db
 desktop.ini
 .DS_Store
+# Internal only: the idea backlog stays on this machine, never on GitHub
+IDEAS.md
