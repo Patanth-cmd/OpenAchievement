@@ -1114,7 +1114,7 @@ local function ReadProfessions()
         end
     end
     if GetNumSkillLines and GetSkillLineInfo then -- older clients
-        for i = 1, GetNumSkillLines() do
+        for i = 1, tonumber(GetNumSkillLines()) or 0 do
             local name, isHeader, _, rank = GetSkillLineInfo(i)
             if name and not isHeader and rank then byName[name] = math.max(byName[name] or 0, rank) end
         end
@@ -1127,7 +1127,10 @@ local function ReadSkillByLine(line)
     local p = Professions()
     local v = p.byLine[line] or (SKILL_PARENT[line] and p.byLine[SKILL_PARENT[line]]) or 0
     local fn = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
-    if fn then
+    -- Only for a profession this character has: for one it doesn't, the trade skill API
+    -- can answer with data that isn't this character's.
+    local canList = (GetProfessions and GetProfessionInfo) or (GetNumSkillLines and GetSkillLineInfo)
+    if fn and (v > 0 or not canList) then
         local ok, info = pcall(fn, line)
         local lvl = ok and type(info) == "table" and tonumber(info.skillLevel)
         if lvl and lvl > v then v = lvl end

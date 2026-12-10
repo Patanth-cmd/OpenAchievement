@@ -422,6 +422,31 @@ days = lua(r'''function(OA)
 end''')(OA)
 check(f"days: old count goes to the current guild, a new guild starts at 0 ({days})", days == "12,0,nil")
 
+# ---------------------------------------------------------------- alts and account-wide Legacy
+alt = lua(r"""function(OA)
+  local realGAI, realProf, realInfo, realTS = GetAchievementInfo, GetProfessions, GetProfessionInfo, C_TradeSkillUI
+  -- The main finished Journeyman Alchemy; the game says so on every character of the
+  -- account, with no "not earned by me" flag. This alt has no professions at all, and the
+  -- trade skill API still answers with the main's alchemy.
+  GetAchievementInfo = function(id) return id, "Journeyman Alchemist", 10, true, 12, 2, 26, "", 0, "", "", false, nil end
+  GetProfessions = function() return end
+  GetProfessionInfo = function() return nil end
+  C_TradeSkillUI = { GetProfessionInfoBySkillLineID = function() return { skillLevel = 150 } end }
+  local def = { id = "lgc1", kind = "legacy", legacyId = 1, skillLine = 171, skillReq = 125, total = 1 }
+  ADVANCE(CLOCK + 1)
+  local cur, goal = OA.LegacyProgress(def)
+  local date = OA.TrueDate(def)
+  -- The same alt after learning alchemy itself.
+  GetProfessions = function() return 1 end
+  GetProfessionInfo = function() return "Alchemy", "", 130, 300, 0, 0, 171 end
+  ADVANCE(CLOCK + 1)
+  local cur2 = OA.LegacyProgress(def)
+  GetAchievementInfo, GetProfessions, GetProfessionInfo, C_TradeSkillUI = realGAI, realProf, realInfo, realTS
+  return tostring(cur) .. "/" .. tostring(goal) .. "," .. tostring(date) .. "," .. tostring(cur2)
+end""")(OA)
+check(f"alt without the profession gets no credit for the main's Legacy profession challenge ({alt})",
+      alt == "0/125,nil,125")
+
 # ---------------------------------------------------------------- performance review
 zc = lua(r"""function(OA)
   local ZP = REAL_ZONE_PROGRESS

@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.3 (unreleased)
+- Fixed: alts were credited with their main's profession Legacy challenges (for example
+  Journeyman Alchemist on a character without Alchemy). Only the character's own skill counts now.
 - A guildmate restoring your history after a reinstall can only give back achievements your own
   game data agrees with (level, statistics, quests...), and only if they're in the guild roster.
 - The guild feed and the weekly goal only count achievements seen happening, not catch-ups from

@@ -101,10 +101,12 @@ function OA.LegacyProgress(def)
     local _, _, _, completed, _, _, _, _, _, _, _, _, earnedByMe = Try(GetAchievementInfo, def.legacyId)
     local mine = completed and earnedByMe ~= false
 
-    -- Profession challenges: read this character's skill, so alts are judged on their own.
+    -- Profession challenges: only this character's own skill counts. The challenge itself is
+    -- account-wide, and WoW: Forever doesn't reliably say which character finished it (alts
+    -- were credited with their main's profession), so its completion is not used here.
     if def.skillLine then
         local cur = OA.SkillByLine(def.skillLine)
-        if mine or cur >= def.skillReq then return def.skillReq, def.skillReq end
+        if cur >= def.skillReq then return def.skillReq, def.skillReq end
         return cur, def.skillReq
     end
 
@@ -327,6 +329,8 @@ function OA.TrueDate(def)
         return best
     end
     if def.kind == "legacy" and def.legacyId then
+        -- A profession challenge's date may be another character's (it's account-wide).
+        if def.skillLine then return nil end
         -- A dungeon step has no date of its own: the whole challenge's date is the latest it
         -- can have happened.
         return CompletedDate(def.legacyId)
