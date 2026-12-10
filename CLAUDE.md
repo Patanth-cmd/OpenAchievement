@@ -53,10 +53,10 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
   preview, and add the screenshots to CurseForge's Images.
 
 ## Open items
-- Unverified game ids: confirm them in game with `/oa quests` and `/oa debug`.
-  - Attunement quests: 6502/6602, 7848, 7761, 4743, 9121-9123.
-  - Winter Veil quests: 7022/7021, 7025/7024, 8762/8746, 7043/6983.
-  - Snowball spell 21343.
-  - Stat ids 328/319/588, some faction ids, and maps 2482/2548/2652.
+- Game ids: checked against Wowhead Classic on 2026-12-09 (quests, spell 21343, all faction
+  ids, stats 319/328/334/338/588 match; Horde treats fixed to 6962). Still to confirm in game:
+  stat 339 (mounts), the boss statistics, maps 2482/2548/2652. `/oa verify` checks them all in
+  game and also reports whether dungeon steps can be matched to boss-kill statistics and what
+  GetAchievementInfo says about who finished a Legacy challenge (earnedByMe / earnedBy).
 - Full localization is deferred: the UI text would need to be pulled into a locale table first.
 - Anything that needs the game itself (testing, screenshots, saved data) has to be done by the owner.

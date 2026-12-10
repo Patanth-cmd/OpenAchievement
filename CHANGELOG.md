@@ -7,8 +7,16 @@
   in the options) to scale it. Its size, scale and position are remembered; double-click the
   corner or use "Reset window size" in the options to go back to normal. The chat window can
   be made as large as you like too.
-- Fixed: alts were credited with their main's profession Legacy challenges (for example
-  Journeyman Alchemist on a character without Alchemy). Only the character's own skill counts now.
+- Fixed: alts were credited with their main's Legacy challenges (for example Journeyman
+  Alchemist on a character without Alchemy). Professions now count only the character's own
+  skill, and dungeon steps the character's own kills of that dungeon's final boss (or a step
+  done while playing that character). Alts that already got one by mistake give it back
+  automatically, and their guildmates' lists are corrected too.
+- Fixed: the Horde "Treats for Great-father Winter" quest id (6962), and every copy of the
+  game's "Greatfather Winter is Here!" quest now counts.
+- A renamed character is only recognised once the old name has really left the guild roster
+  (no false "X is now called Y" right after logging in).
+- New: /oa verify checks every game id the addon uses, in the game itself, for bug reports.
 - A guildmate restoring your history after a reinstall can only give back achievements your own
   game data agrees with (level, statistics, quests...), and only if they're in the guild roster.
 - The guild feed and the weekly goal only count achievements seen happening, not catch-ups from

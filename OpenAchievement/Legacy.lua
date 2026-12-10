@@ -96,36 +96,137 @@ local function BuildDefs(found)
     return defs
 end
 
+-------------------------------------------------------------------------------
+-- Which character did it. Legacy challenges are account-wide: the game marks them done for
+-- every character once any of them finishes, and WoW: Forever doesn't reliably say which one
+-- (alts were credited with their main's challenges). So, for this character:
+--   professions  its own skill (Core.lua reads it)
+--   dungeons     the game's per-character kill statistic for the dungeon's final boss
+--                (OA.BOSS_STATS), matched to the step by the creature it asks for
+--   otherwise    the game naming this character as the one who finished it, or the step
+--                getting done while this character is logged in
+-------------------------------------------------------------------------------
+local CT_KILL = 0           -- criteria type: kill a creature (asset = creature id)
+local live = {}             -- [achId] = true: completed while this character was logged in
+local seenDone = {}         -- ["achId:step"] = done when first looked at this session
+
+-- true: this character finished it; false: another one did; nil: the game doesn't say.
+local function Whose(achId)
+    local id, _, _, completed, _, _, _, _, _, _, _, _, byMe, by = Try(GetAchievementInfo, achId)
+    if not id or not completed then return nil end
+    if live[achId] then return true end
+    if type(by) == "string" and by ~= "" then
+        local me = Try(UnitName, "player")
+        return by:match("^([^%s%-]+)") == me
+    end
+    if byMe == false then return false end
+    return nil -- (a "true" here was seen on alts too, so it isn't trusted)
+end
+OA.LegacyWhose = Whose
+
+-- Kill statistic for a creature: [creature id] = statistic id. Built from the statistics'
+-- own criteria once they've loaded.
+local statByCreature, statMapAt = nil, -1000
+local function StatForCreature(creature)
+    if not statByCreature and GetTime() - statMapAt > 30 then
+        statMapAt = GetTime()
+        local map, any = {}, false
+        for _, sid in ipairs(OA.BOSS_STATS or {}) do
+            local n = tonumber((Try(GetAchievementNumCriteria, sid))) or 0
+            for i = 1, n do
+                local _, _, _, _, _, _, _, asset = Try(GetAchievementCriteriaInfo, sid, i)
+                asset = tonumber(asset)
+                if asset and asset > 0 then map[asset], any = sid, true end
+            end
+        end
+        if any then statByCreature = map end
+    end
+    return statByCreature and statByCreature[creature]
+end
+
+-- Did this character do step i of a challenge? Returns credited, and (when not) whether
+-- that's certain (the boss was never killed on this character).
+local function StepMine(achId, i, whose)
+    local _, ctype, done, _, _, _, _, asset = Try(GetAchievementCriteriaInfo, achId, i)
+    done = done and true or false
+    local key = achId .. ":" .. i
+    local first = seenDone[key]
+    if first == nil then
+        seenDone[key] = done
+        first = done
+    end
+    if not done then return false, false end
+    local stat = tonumber(ctype) == CT_KILL and StatForCreature(tonumber(asset))
+    if stat then
+        if OA.Stat(stat) > 0 then return true end
+        return false, true
+    end
+    if whose == true then return true end
+    if first == false then return true end -- done while this character was playing
+    return false, false
+end
+
 -- Progress for a "legacy" achievement: current, goal.
 function OA.LegacyProgress(def)
-    local _, _, _, completed, _, _, _, _, _, _, _, _, earnedByMe = Try(GetAchievementInfo, def.legacyId)
-    local mine = completed and earnedByMe ~= false
-
-    -- Profession challenges: only this character's own skill counts. The challenge itself is
-    -- account-wide, and WoW: Forever doesn't reliably say which character finished it (alts
-    -- were credited with their main's profession), so its completion is not used here.
+    -- Profession challenges: only this character's own skill counts.
     if def.skillLine then
         local cur = OA.SkillByLine(def.skillLine)
         if cur >= def.skillReq then return def.skillReq, def.skillReq end
         return cur, def.skillReq
     end
-
-    -- Completed on another character of the account: nothing here says what this one did.
-    if completed and not mine then return 0, (def.total and def.total > 0) and def.total or 1 end
+    local whose = Whose(def.legacyId)
     if def.critIndex then
-        if mine then return 1, 1 end
-        local _, _, done = Try(GetAchievementCriteriaInfo, def.legacyId, def.critIndex)
-        return done and 1 or 0, 1
+        return StepMine(def.legacyId, def.critIndex, whose) and 1 or 0, 1
     end
     local n = def.total or 0
-    if n == 0 then return mine and 1 or 0, 1 end
-    if mine then return n, n end
+    if n == 0 then return whose == true and 1 or 0, 1 end
     local got = 0
     for i = 1, n do
-        local _, _, done = Try(GetAchievementCriteriaInfo, def.legacyId, i)
-        if done then got = got + 1 end
+        if StepMine(def.legacyId, i, whose) then got = got + 1 end
     end
     return got, n
+end
+
+-- Certain that this character never did it (an alt holding its main's challenge from an
+-- older version). Only then is a caught-up record of it taken back (Core.lua).
+function OA.LegacyNotMine(def)
+    if def.kind ~= "legacy" then return false end
+    if def.skillLine then
+        -- Only when this client's profession list can be read at all, so a broken read never
+        -- takes away a real one.
+        return OA.ProfessionsReadable and OA.ProfessionsReadable() and OA.SkillByLine(def.skillLine) < def.skillReq
+    end
+    local whose = Whose(def.legacyId)
+    if def.critIndex then
+        local ok, sure = StepMine(def.legacyId, def.critIndex, whose)
+        return not ok and sure
+    end
+    for i = 1, def.total or 0 do
+        local ok, sure = StepMine(def.legacyId, i, whose)
+        if not ok and sure then return true end
+    end
+    return false
+end
+
+-- For /oa verify: what the game gives to tell characters apart.
+function OA.LegacyWhoInfo()
+    local out = { mapped = 0, steps = 0, statsWithCreature = 0 }
+    StatForCreature(0)
+    for _ in pairs(statByCreature or {}) do out.statsWithCreature = out.statsWithCreature + 1 end
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        if def.kind == "legacy" and def.critIndex then
+            out.steps = out.steps + 1
+            local _, ctype, _, _, _, _, _, asset = Try(GetAchievementCriteriaInfo, def.legacyId, def.critIndex)
+            if tonumber(ctype) == CT_KILL and StatForCreature(tonumber(asset)) then out.mapped = out.mapped + 1 end
+        end
+        if def.kind == "legacy" and not out.sample then
+            local id, _, _, completed, _, _, _, _, _, _, _, _, byMe, by = Try(GetAchievementInfo, def.legacyId)
+            if completed then
+                out.sample = ("%s: earnedByMe=%s, earnedBy=%s"):format(tostring(def.name), tostring(byMe), tostring(by))
+            end
+        end
+    end
+    return out
 end
 
 -------------------------------------------------------------------------------
@@ -205,7 +306,7 @@ local function RefreshStatus()
             e.category = (OA.CONFIG.legacyMirrors or {})[e.id]
             local _, _, _, completed, month, day, year, _, _, _, _, _, byMe = Try(GetAchievementInfo, e.id)
             e.completed = completed and true or false
-            e.mine = byMe ~= false
+            e.mine = Whose(e.id) ~= false
             e.t = e.completed and GameDate(month, day, year) or nil
             g.total = g.total + e.points
             if e.completed then g.earned = g.earned + e.points; done = done + 1 end
@@ -329,8 +430,8 @@ function OA.TrueDate(def)
         return best
     end
     if def.kind == "legacy" and def.legacyId then
-        -- A profession challenge's date may be another character's (it's account-wide).
-        if def.skillLine then return nil end
+        -- The date is the account's: only used when the game says this character finished it.
+        if def.skillLine or Whose(def.legacyId) ~= true then return nil end
         -- A dungeon step has no date of its own: the whole challenge's date is the latest it
         -- can have happened.
         return CompletedDate(def.legacyId)
@@ -352,6 +453,8 @@ function OA.InitLegacy(tries)
     local _, before = OA.MemberStats(OA.Me())
     OA.AddAchievements(BuildDefs(found))
     OA.legacyLoaded = true -- from now on only real Legacy ids are accepted from guildmates
+    -- Alts that got their main's challenges from an older version give them back.
+    if OA.DropWrongRecords then pcall(OA.DropWrongRecords) end
     OA.CheckAll(true) -- progress made before now unlocks quietly
     OA.RebaseDates()
     local _, after = OA.MemberStats(OA.Me())
@@ -387,8 +490,11 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ACHIEVEMENT_EARNED")
 ev:RegisterEvent("CRITERIA_UPDATE")
-ev:SetScript("OnEvent", function(_, event)
+ev:SetScript("OnEvent", function(_, event, achId)
     statusDirty = true
-    if event == "ACHIEVEMENT_EARNED" then statusNow = true end
+    if event == "ACHIEVEMENT_EARNED" then
+        statusNow = true
+        if type(achId) == "number" then live[achId] = true end
+    end
     if added and OA.QueueCheck then OA.QueueCheck() end
 end)

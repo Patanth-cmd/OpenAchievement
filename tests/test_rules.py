@@ -464,6 +464,110 @@ end""")(OA)
 check(f"alt without the profession gets no credit for the main's Legacy profession challenge ({alt})",
       alt == "0/125,nil,125")
 
+# ---------------------------------------------------------------- alts: dungeons, take-backs, renames
+dg = lua(r"""function(OA)
+  local saved = { GetAchievementInfo, GetAchievementNumCriteria, GetAchievementCriteriaInfo, GetStatistic, UnitName }
+  local KILLS, STEPDONE = 0, {}
+  UnitName = function() return "Me" end
+  GetAchievementInfo = function(id) return id, "Classic Dungeons", 10, true, 12, 2, 26, "", 0, "", "", false, nil, nil end
+  GetAchievementNumCriteria = function(id) if id == 1092 then return 1 end return 0 end
+  GetAchievementCriteriaInfo = function(id, i)
+    if id == 1092 then return "Edwin VanCleef", 0, false, 0, 1, "", 0, 639, "", 1 end
+    -- step 1 kills VanCleef (has a statistic), step 2 a boss with none
+    local asset = i == 1 and 639 or 99999
+    return "Step " .. i, 0, STEPDONE[i] or false, 0, 1, "", 0, asset, "", 7000 + i
+  end
+  GetStatistic = function(id) if id == 1092 then return tostring(KILLS) end return "--" end
+  local realStat = OA.Stat
+  OA.Stat = function(id) if id == 1092 then return KILLS end return 0 end -- (an earlier test replaced it)
+  local s1 = { id = "dng7001", kind = "legacy", legacyId = 900, critIndex = 1 }
+  local s2 = { id = "dng7002", kind = "legacy", legacyId = 900, critIndex = 2 }
+  local s3 = { id = "dng7003", kind = "legacy", legacyId = 901, critIndex = 2 }
+  local out = {}
+  STEPDONE = { true, true }
+  ADVANCE(CLOCK + 1)
+  out[#out + 1] = OA.LegacyProgress(s1) .. tostring(OA.LegacyNotMine(s1))  -- main did it, no kills here
+  KILLS = 3; ADVANCE(CLOCK + 1)
+  out[#out + 1] = OA.LegacyProgress(s1) .. tostring(OA.LegacyNotMine(s1))  -- killed it on this character
+  out[#out + 1] = OA.LegacyProgress(s2) .. tostring(OA.LegacyNotMine(s2))  -- no statistic, done before: unknown
+  STEPDONE = { true, false }; ADVANCE(CLOCK + 1)
+  out[#out + 1] = tostring(OA.LegacyProgress(s3))                           -- first seen not done...
+  STEPDONE = { true, true }; ADVANCE(CLOCK + 1)
+  out[#out + 1] = tostring(OA.LegacyProgress(s3))                           -- ...then done while playing
+  GetAchievementInfo = function(id) return id, "x", 10, true, 12, 2, 26, "", 0, "", "", false, nil, "Other" end
+  out[#out + 1] = tostring(OA.LegacyWhose(900))
+  GetAchievementInfo = function(id) return id, "x", 10, true, 12, 2, 26, "", 0, "", "", false, nil, "Me" end
+  out[#out + 1] = tostring(OA.LegacyWhose(900))
+  GetAchievementInfo, GetAchievementNumCriteria, GetAchievementCriteriaInfo, GetStatistic, UnitName = unpack(saved)
+  OA.Stat = realStat
+  return table.concat(out, ",")
+end""")(OA)
+check(f"dungeon steps: judged by this character's boss kills, else only if done while playing ({dg})",
+      dg == "0true,1false,0false,0,1,false,true")
+
+drop = lua(r"""function(OA)
+  local realNot, sent = OA.LegacyNotMine, {}
+  local realSend = OA.Send
+  OA.Send = function(m) sent[#sent + 1] = m end
+  OA.byId.dngT1 = { id = "dngT1", kind = "legacy" }
+  OA.byId.dngT2 = { id = "dngT2", kind = "legacy" }
+  OA.LegacyNotMine = function(def) return def.kind == "legacy" end
+  local now = GetServerTime()
+  GD.members["Me Self"] = { dngT1 = { t = now - 50, dated = true }, dngT2 = { t = now - 40 }, lvl10 = { t = now - 30, old = true } }
+  local n = OA.DropWrongRecords()
+  local m = GD.members["Me Self"]
+  local c = OA.CharData()
+  local res = n .. "," .. tostring(m.dngT1) .. "," .. tostring(m.dngT2 ~= nil) .. "," .. tostring(m.lvl10 ~= nil)
+    .. "," .. table.concat(sent, "|") .. "," .. tostring(c.dropped and c.dropped.dngT1 ~= nil)
+  OA.byId.dngT1, OA.byId.dngT2, OA.LegacyNotMine, OA.Send = nil, nil, realNot, realSend
+  return res
+end""")(OA)
+check(f"an alt takes back only its wrong caught-up Legacy records, and tells the guild ({drop})",
+      drop == "1,nil,true,true,D;dngT1,true")
+
+dh = lua(r"""function(OA)
+  local now = GetServerTime()
+  GD.members["Al Jones"] = { lvl10 = { t = now - 10, old = true }, lvl20 = { t = now - 5 }, lvl25 = { t = now - 3, dated = true } }
+  OA._OnAddonMessage(OA.PREFIX, "D;lvl10;lvl20;lvl25;" .. string.rep("x", 40) .. ";;", "GUILD", "Al Jones")
+  local m = GD.members["Al Jones"]
+  return tostring(m.lvl10) .. "," .. tostring(m.lvl20 ~= nil) .. "," .. tostring(m.lvl25)
+end""")(OA)
+check(f"a take-back removes only the sender's caught-up records, never a live one ({dh})", dh == "nil,true,nil")
+
+rn = lua(r"""function(OA)
+  local saved = { GetNumGuildMembers, GetGuildRosterInfo, GetNormalizedRealmName, UnitGUID }
+  local list
+  GetNumGuildMembers = function() return #list end
+  GetGuildRosterInfo = function(i)
+    local e = list[i]
+    return e[1], "", 1, 30, "", "", "", "", true, "", "MAGE", 0, false, false, false, 0, e[2]
+  end
+  GetNormalizedRealmName = function() return "Forever" end
+  UnitGUID = function() return "Player-1-ME" end
+  GD.members["Old Name"] = { lvl10 = { t = 1764000000 } }
+  GD.members["New Name"] = nil -- (left by the earlier rename test)
+  GD.guids = { ["Player-1-AAA"] = "Old Name" }
+  -- Old Name is still in the roster: not a rename, whatever the GUID table says.
+  list = { { "New Name", "Player-1-AAA" }, { "Old Name", "Player-1-BBB" } }
+  OA.RefreshRoster()
+  local first = tostring(GD.members["Old Name"] ~= nil) .. tostring(GD.members["New Name"] == nil)
+  -- Now it's gone: a real rename.
+  GD.guids = { ["Player-1-AAA"] = "Old Name" }
+  list = { { "New Name", "Player-1-AAA" } }
+  OA.RefreshRoster()
+  local second = tostring(GD.members["Old Name"] == nil) .. tostring(GD.members["New Name"] and GD.members["New Name"].lvl10 ~= nil)
+  GetNumGuildMembers, GetGuildRosterInfo, GetNormalizedRealmName, UnitGUID = unpack(saved)
+  return first .. "," .. second
+end""")(OA)
+check(f"rename only when the old name has left the roster ({rn})", rn == "truetrue,truetrue")
+
+wv = lua(r"""function(OA)
+  local q = OA.byId.wv_treats.quests
+  local g = OA.byId.wv_greatfather.quests
+  return q.Horde[1] .. "," .. #g.Alliance .. "," .. #g.Horde
+end""")(OA)
+check(f"Winter Veil: Horde treats is 6962, every copy of 'Greatfather Winter is Here!' counts ({wv})", wv == "6962,2,3")
+
 # ---------------------------------------------------------------- performance review
 zc = lua(r"""function(OA)
   local ZP = REAL_ZONE_PROGRESS

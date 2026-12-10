@@ -231,9 +231,10 @@ OA.ACHIEVEMENTS = {
     { id = "meta_raider", category = "Feats", group = "Grand Feats", name = "Scourge of Dragons", desc = "Defeat Onyxia, Ragnaros and Nefarian.",        points = 30, icon = "INV_Misc_Head_Dragon_01", kind = "meta", ids = { "onyxia", "ragnaros", "nefarian" } },
     { id = "meta_realm",  category = "Feats", group = "Grand Feats", name = "The Realm's Own",    desc = "Reach level 60, become Loremaster and World Explorer of Azeroth, and be Exalted with 10 factions.", points = 50, icon = "INV_Crown_01", kind = "meta", ids = { "lvl60", "lore_all", "explore_all", "repex10" } },
 
-    -- Holidays: Feast of Winter Veil (mid-December to early January). Quest ids per faction.
-    { id = "wv_greatfather", category = "Holidays", group = "Feast of Winter Veil", name = "Greatfather Winter's Helper", desc = "Help Greatfather Winter during the Feast of Winter Veil.", points = 5, icon = "INV_Holiday_Christmas_Present_01", kind = "quest", quests = { Alliance = { 7022 }, Horde = { 7021 } } },
-    { id = "wv_treats",      category = "Holidays", group = "Feast of Winter Veil", name = "Treats for Greatfather Winter", desc = "Bring Greatfather Winter his treats.", points = 5, icon = "INV_Misc_Food_15", kind = "quest", quests = { Alliance = { 7025 }, Horde = { 7024 } } },
+    -- Holidays: Feast of Winter Veil (mid-December to early January). Quest ids per faction;
+    -- any one of a list counts (the game has several copies of "Greatfather Winter is Here!").
+    { id = "wv_greatfather", category = "Holidays", group = "Feast of Winter Veil", name = "Greatfather Winter's Helper", desc = "Help Greatfather Winter during the Feast of Winter Veil.", points = 5, icon = "INV_Holiday_Christmas_Present_01", kind = "quest", quests = { Alliance = { 7022, 7023 }, Horde = { 7021, 7024, 6961 } } },
+    { id = "wv_treats",      category = "Holidays", group = "Feast of Winter Veil", name = "Treats for Greatfather Winter", desc = "Bring Greatfather Winter his treats.", points = 5, icon = "INV_Misc_Food_15", kind = "quest", quests = { Alliance = { 7025 }, Horde = { 6962 } } },
     { id = "wv_metzen",      category = "Holidays", group = "Feast of Winter Veil", name = "Saviour of Metzen",  desc = "Free Metzen the Reindeer.",          points = 10, icon = "Ability_Mount_WhiteTiger", kind = "quest", quests = { Alliance = { 8762 }, Horde = { 8746 } } },
     { id = "wv_grinch",      category = "Holidays", group = "Feast of Winter Veil", name = "You're a Mean One...", desc = "Get the stolen treats back for Smokywood Pastures.", points = 10, icon = "INV_Misc_Bag_10", kind = "quest", quests = { Alliance = { 7043 }, Horde = { 6983 } } },
     { id = "wv_snowball",    category = "Holidays", group = "Feast of Winter Veil", name = "Snowball Fight!",    desc = "Throw 25 snowballs.",                points = 5,  icon = "INV_Ammo_Snowball", kind = "counter", counter = "snowball", target = 25 },
@@ -247,7 +248,7 @@ OA.SPELL_COUNTERS = {
 
 -- Quest ids above that come from memory of the classic game rather than from WoW: Forever
 -- itself; /oa debug looks their names up in Questie so they can be checked.
-OA.CHECK_QUESTS = { 6502, 6602, 7848, 7761, 4743, 9121, 9122, 9123, 7022, 7021, 7025, 7024, 8762, 8746, 7043, 6983 }
+OA.CHECK_QUESTS = { 6502, 6602, 7848, 7761, 4743, 9121, 9122, 9123, 7022, 7023, 7021, 7024, 6961, 7025, 6962, 8762, 8746, 7043, 6983 }
 
 -------------------------------------------------------------------------------
 -- Zone quests: finish every quest in a zone. Which quests a zone has (for your faction,

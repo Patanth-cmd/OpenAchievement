@@ -591,6 +591,7 @@ function OA.RefreshRoster()
     if gd then gd.classes = gd.classes or {} end
     local myGuid = UnitGUID("player")
     local seen, changed, dirty = {}, not OA.rosterLoaded, false
+    local renames = {}
     for i = 1, n do
         local name, _, rankIndex, level, _, _, _, _, online, _, classFile, _, _, _, _, _, guid = GetGuildRosterInfo(i)
         if name then
@@ -610,13 +611,23 @@ function OA.RefreshRoster()
             seen[full] = true
             -- Remember classes, for recruits and members who are offline.
             if gd and classFile then gd.classes[full] = classFile end
-            -- And who each GUID is, to notice renames.
-            if gd and type(guid) == "string" and guid ~= "" then
+            -- And who each GUID is, to notice renames. Only once the realm name is known:
+            -- before that a "Name-Realm" could be read as a surname, which isn't a rename.
+            if gd and type(guid) == "string" and guid ~= "" and RealmName() ~= "" then
                 gd.guids = gd.guids or {}
                 local was = gd.guids[guid]
-                if was and was ~= full then MoveMember(gd, was, full); changed = true end
+                if was and was ~= full then renames[#renames + 1] = { was, full } end
                 gd.guids[guid] = full
             end
+        end
+    end
+    -- A rename is real only when the old name is gone from the roster (one character, one
+    -- name) and was saved the way names are saved now.
+    for _, r in ipairs(renames) do
+        local was, now = r[1], r[2]
+        if not seen[was] and OA.NameKey(was) == was then
+            MoveMember(gd, was, now)
+            changed = true
         end
     end
     for name in pairs(roster) do
@@ -819,6 +830,65 @@ local function SendMyRecords(force)
 end
 OA.SendMyRecords = SendMyRecords
 
+-------------------------------------------------------------------------------
+-- Taking back a wrong record about myself. Older versions gave alts their main's Legacy
+-- challenges (they're account-wide). Once the game proves this character never did one
+-- (OA.LegacyNotMine), its caught-up record is removed here and the guild is told ("D;id;...").
+-- Only caught-up records (old or dated) can go: one seen happening live never does, and
+-- nobody can remove anyone else's. The list is kept for 60 days and sent at every login, for
+-- guildmates who were offline the first time.
+-------------------------------------------------------------------------------
+local DROP_DAYS = 60
+
+local function SendDrops(ids)
+    local buf = "D"
+    for _, id in ipairs(ids) do
+        if #buf + 1 + #id > 250 then
+            OA.Send(buf)
+            buf = "D"
+        end
+        buf = buf .. ";" .. id
+    end
+    if buf ~= "D" then OA.Send(buf) end
+end
+
+-- Removes my wrong caught-up records; returns how many.
+function OA.DropWrongRecords()
+    local me, gd = OA.Me(), OA.GuildData()
+    local m = me and gd and gd.members[me]
+    if not m or not OA.LegacyNotMine then return 0 end
+    local c = OA.CharData()
+    local ids = {}
+    for id, rec in pairs(m) do
+        local def = OA.byId[id]
+        if def and (rec.old or rec.dated) and OA.LegacyNotMine(def) then ids[#ids + 1] = id end
+    end
+    if #ids == 0 then return 0 end
+    c.dropped = c.dropped or {}
+    local now = GetServerTime()
+    for _, id in ipairs(ids) do
+        m[id] = nil
+        c.dropped[id] = now
+    end
+    OA.recVersion = OA.recVersion + 1
+    SendDrops(ids)
+    OA.Print(("Removed %d achievement%s this character got by mistake from another character on your account."):format(
+        #ids, #ids == 1 and "" or "s"))
+    if OA.FireUpdate then OA.FireUpdate() end
+    return #ids
+end
+
+local function SendOldDrops()
+    local c = OA.CharData()
+    if not c.dropped then return end
+    local cutoff, ids = GetServerTime() - DROP_DAYS * 86400, {}
+    for id, t in pairs(c.dropped) do
+        if type(t) ~= "number" or t < cutoff then c.dropped[id] = nil else ids[#ids + 1] = id end
+    end
+    if next(c.dropped) == nil then c.dropped = nil end
+    SendDrops(ids)
+end
+
 -- wasEmpty: my saved data had nothing for me at login, so ask the guild for my history.
 local wasEmpty, restoreAsked = false, nil
 function OA.Sync()
@@ -829,6 +899,7 @@ function OA.Sync()
     else
         OA.Send("H;v=" .. OA.VERSION, "NORMAL")
     end
+    SendOldDrops()
     SendMyRecords(true)
 end
 
@@ -967,6 +1038,26 @@ handlers.Y = function(sender, parts)
     end
 end
 
+-- A guildmate taking back their own wrong caught-up records.
+handlers.D = function(sender, parts)
+    local gd = OA.GuildData()
+    local m = gd and gd.members[sender]
+    if not m then return end
+    local n = 0
+    for i = 2, #parts do
+        local id = parts[i]
+        local rec = type(id) == "string" and #id <= 32 and m[id]
+        if type(rec) == "table" and (rec.old or rec.dated) then
+            m[id] = nil
+            n = n + 1
+        end
+    end
+    if n > 0 then
+        OA.recVersion = OA.recVersion + 1
+        if OA.FireUpdate then OA.FireUpdate() end
+    end
+end
+
 handlers.C = function(sender, parts)
     if OA.ReceiveRecruits then OA.ReceiveRecruits(sender, parts) end
 end
@@ -1049,6 +1140,8 @@ function OA.Award(id, silent)
     end
     local _, newly = OA.MergeRecord(me, id, t, old, dated)
     if newly then
+        local c = OA.CharData()
+        if c.dropped then c.dropped[id] = nil end
         MarkUnsent(id)
         OA.OnEarned(id, { silent = silent })
     end
@@ -1126,6 +1219,12 @@ local function ReadProfessions()
     return { byLine = byLine, byName = byName }
 end
 local function Professions() return Memo("prof", ReadProfessions) end
+
+-- Whether this client's profession list can be read at all (it lists at least one skill).
+function OA.ProfessionsReadable()
+    local p = Professions()
+    return next(p.byLine) ~= nil or next(p.byName) ~= nil
+end
 
 local function ReadSkillByLine(line)
     local p = Professions()
@@ -1640,6 +1739,115 @@ end)
 -------------------------------------------------------------------------------
 -- Slash commands
 -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+-- /oa verify: checks every game id the addon relies on against the names it expects, in
+-- the game itself, and says what the game gives to tell an account's characters apart.
+-------------------------------------------------------------------------------
+function OA.QuestName(id)
+    local loader = rawget(_G, "QuestieLoader")
+    if type(loader) == "table" and loader.ImportModule then
+        local ok, db = pcall(loader.ImportModule, loader, "QuestieDB")
+        if ok and type(db) == "table" and db.QueryQuestSingle then
+            local ok2, n = pcall(db.QueryQuestSingle, id, "name")
+            if ok2 and type(n) == "string" and n ~= "" then return n end
+        end
+    end
+    if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local ok, n = pcall(C_QuestLog.GetTitleForQuestID, id)
+        if ok and type(n) == "string" and n ~= "" then return n end
+    end
+end
+
+local EXPECT = {
+    quests = {
+        [6502] = "Drakefire Amulet", [6602] = "Blood of the Black Dragon Champion",
+        [7848] = "Attunement to the Core", [7761] = "Blackhand's Command", [4743] = "Seal of Ascension",
+        [9121] = "The Dread Citadel - Naxxramas", [9122] = "The Dread Citadel - Naxxramas",
+        [9123] = "The Dread Citadel - Naxxramas",
+        [7022] = "Greatfather Winter is Here!", [7023] = "Greatfather Winter is Here!",
+        [7021] = "Great-father Winter is Here!", [7024] = "Great-father Winter is Here!",
+        [6961] = "Great-father Winter is Here!",
+        [7025] = "Treats for Greatfather Winter", [6962] = "Treats for Great-father Winter",
+        [8762] = "Metzen the Reindeer", [8746] = "Metzen the Reindeer",
+        [7043] = "You're a Mean One...", [6983] = "You're a Mean One...",
+    },
+    spells = { [21343] = "Snowball" },
+    stats = { [319] = "Duels won", [328] = "Total gold acquired", [334] = "Most gold ever owned",
+              [338] = "Vanity pets owned", [339] = "Mounts owned", [588] = "Total Honorable Kills" },
+    factions = { [72] = "Stormwind", [47] = "Ironforge", [69] = "Darnassus", [54] = "Gnomeregan Exiles",
+        [76] = "Orgrimmar", [81] = "Thunder Bluff", [68] = "Undercity", [530] = "Darkspear Trolls",
+        [529] = "Argent Dawn", [576] = "Timbermaw Hold", [609] = "Cenarion Circle", [59] = "Thorium Brotherhood",
+        [749] = "Hydraxian Waterlords", [270] = "Zandalar Tribe", [910] = "Brood of Nozdormu", [21] = "Booty Bay",
+        [369] = "Gadgetzan", [470] = "Ratchet", [577] = "Everlook", [87] = "Bloodsail Buccaneers" },
+}
+
+local function Plain(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
+
+local function SpellName(id)
+    if C_Spell and C_Spell.GetSpellName then
+        local ok, n = pcall(C_Spell.GetSpellName, id)
+        if ok and n then return n end
+    end
+    if GetSpellInfo then
+        local ok, n = pcall(GetSpellInfo, id)
+        if ok then return n end
+    end
+end
+
+local function FactionName(id)
+    if GetFactionInfoByID then
+        local ok, n = pcall(GetFactionInfoByID, id)
+        if ok and n then return n end
+    end
+    if C_Reputation and C_Reputation.GetFactionDataByID then
+        local ok, d = pcall(C_Reputation.GetFactionDataByID, id)
+        if ok and type(d) == "table" then return d.name end
+    end
+end
+
+local function StatName(id)
+    if not GetAchievementInfo then return nil end
+    local ok, _, n = pcall(GetAchievementInfo, id)
+    return ok and n or nil
+end
+
+function OA.Verify()
+    local bad, okN, total = {}, 0, 0
+    local function Check(kind, id, got, want)
+        total = total + 1
+        if got and (not want or Plain(got):find(Plain(want), 1, true) or Plain(want):find(Plain(got), 1, true)) then
+            okN = okN + 1
+        else
+            bad[#bad + 1] = ("%s %d: game says \"%s\"%s"):format(kind, id, tostring(got or "nothing"),
+                want and (", expected \"" .. want .. "\"") or "")
+        end
+    end
+    for id, want in pairs(EXPECT.quests) do Check("quest", id, OA.QuestName(id), want) end
+    for id, want in pairs(EXPECT.spells) do Check("spell", id, SpellName(id), want) end
+    for id, want in pairs(EXPECT.stats) do Check("statistic", id, StatName(id), want) end
+    for id, want in pairs(EXPECT.factions) do Check("faction", id, FactionName(id), want) end
+    for _, sid in ipairs(OA.BOSS_STATS or {}) do Check("boss statistic", sid, StatName(sid)) end
+    local maps = {}
+    for _, z in ipairs(OA.QUEST_ZONES or {}) do
+        local info = C_Map and C_Map.GetMapInfo and select(2, pcall(C_Map.GetMapInfo, z[2]))
+        local name = type(info) == "table" and info.name or nil
+        Check("map", z[2], name, z[3])
+        if z[1] == "new" then maps[#maps + 1] = z[2] .. " = " .. tostring(name) end
+    end
+    OA.Print(("verify: %d of %d game ids look right."):format(okN, total))
+    for _, line in ipairs(bad) do print("  |cffff6060" .. line .. "|r") end
+    print("  New zones: " .. table.concat(maps, ", "))
+    if OA.LegacyWhoInfo then
+        local w = OA.LegacyWhoInfo()
+        print(("  Dungeon steps checked by this character's boss kills: %d of %d (statistics with a boss: %d)."):format(
+            w.mapped, w.steps, w.statsWithCreature))
+        print("  Who finished a Legacy challenge: " .. (w.sample or "no completed challenge to look at"))
+    else
+        print("  Legacy challenges not loaded yet: try again in a minute.")
+    end
+    print("  Please send this to the addon's author (screenshot or copy).")
+end
+
 local function Help()
     OA.Print("commands:")
     print("  /oa - open or close the achievement window")
@@ -1649,6 +1857,7 @@ local function Help()
     print("  /oa unrecruit <name> - (officers) remove a recruit from the log")
     print("  /oa list - show every achievement and its id")
     print("  /oa debug - show what the addon reads for you (skills, collections, Legacy challenges)")
+    print("  /oa verify - check the game ids the addon uses (for bug reports)")
     print("  /oa announce - turn guild chat announcements on/off")
     print("  /oa toast - turn the pop-up on/off")
     print("  /oa minimap - hide/show the minimap button")
@@ -1716,26 +1925,13 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
         if OA.LegacyDebug then OA.LegacyDebug() end
     elseif cmd == "quests" then
         -- The attunement and holiday quest ids, with their names, to check they're right.
-        local db
-        local loader = rawget(_G, "QuestieLoader")
-        if type(loader) == "table" and loader.ImportModule then
-            local ok, m = pcall(loader.ImportModule, loader, "QuestieDB")
-            if ok then db = m end
-        end
         local names = {}
         for _, id in ipairs(OA.CHECK_QUESTS or {}) do
-            local name
-            if type(db) == "table" and db.QueryQuestSingle then
-                local ok, n = pcall(db.QueryQuestSingle, id, "name")
-                if ok and type(n) == "string" then name = n end
-            end
-            if not name and C_QuestLog and C_QuestLog.GetTitleForQuestID then
-                local ok, n = pcall(C_QuestLog.GetTitleForQuestID, id)
-                if ok and type(n) == "string" then name = n end
-            end
-            names[#names + 1] = ("%d %s%s"):format(id, name or "?", OA.QuestDone(id) and " (done)" or "")
+            names[#names + 1] = ("%d %s%s"):format(id, OA.QuestName(id) or "?", OA.QuestDone(id) and " (done)" or "")
         end
         OA.Print("Quest ids: " .. table.concat(names, ", "))
+    elseif cmd == "verify" then
+        OA.Verify()
     elseif cmd == "list" then
         OA.Print("achievements (id - name, points):")
         for _, def in ipairs(OA.ACHIEVEMENTS) do
