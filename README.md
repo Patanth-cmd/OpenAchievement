@@ -48,7 +48,9 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
 - **Achievement tracker** on screen (up to 5), search and filters, unlock pop-ups and guild chat
   announcements (can be turned off).
 - **Chat links**: `[OA: Achievement Name]` turns into a clickable link for guildmates with the addon.
-- A clean dark window you can scale from 70% to 140% by dragging its corner.
+- A clean dark window you can resize by dragging its corner (the pages stretch to fit), and
+  scale from 70% to 140% with Shift+drag or the slider in the options. Size, scale and
+  position are remembered.
 
 Achievements are only ever earned by playing: there are no officer grants and no "guild firsts".
 Each guild's data is kept separate and only shared over the guild addon channel. Renamed

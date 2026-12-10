@@ -34,6 +34,13 @@ end
 local function Refresh()
     if not boxes then return end
     for _, cb in ipairs(boxes) do cb:SetChecked(Get(cb.option)) end
+    if panel.scale and OA.GetUIScale then
+        local v = OA.GetUIScale()
+        panel.scale.setting = true
+        panel.scale:SetValue(v)
+        panel.scale.setting = false
+        panel.scale.label:SetText(("Window scale: %d%%"):format(math.floor(v * 100 + 0.5)))
+    end
     if panel.info then
         local total, online = 0, 0
         if OA.AddonUserCount then total, online = OA.AddonUserCount() end
@@ -43,6 +50,7 @@ local function Refresh()
 end
 
 local function Build()
+    OA.RefreshOptions = function() if panel and panel:IsShown() then Refresh() end end
     panel = CreateFrame("Frame")
     panel.name = "OpenAchievement"
     panel:Hide()
@@ -77,13 +85,45 @@ local function Build()
         if OA.OpenTo then OA.OpenTo("summary") end
     end)
 
+    -- Window scale (the corner of the window resizes it; Shift+drag there scales it too).
+    local below = open
+    local ok, slider = pcall(CreateFrame, "Slider", nil, panel, "OptionsSliderTemplate")
+    if ok and slider then
+        slider:SetPoint("TOPLEFT", open, "BOTTOMLEFT", 4, -30)
+        slider:SetWidth(200)
+        slider:SetMinMaxValues(0.7, 1.4)
+        slider:SetValueStep(0.05)
+        if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
+        local low, high, text = slider.Low or slider.low, slider.High or slider.high, slider.Text or slider.text
+        if low then low:SetText("70%") end
+        if high then high:SetText("140%") end
+        slider.label = text or slider:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        if not text then slider.label:SetPoint("BOTTOM", slider, "TOP", 0, 4) end
+        slider:SetScript("OnValueChanged", function(self, v)
+            v = math.floor(v * 20 + 0.5) / 20
+            self.label:SetText(("Window scale: %d%%"):format(math.floor(v * 100 + 0.5)))
+            if not self.setting and OA.SetUIScale then OA.SetUIScale(v) end
+        end)
+        panel.scale = slider
+
+        local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        reset:SetSize(160, 22)
+        reset:SetPoint("LEFT", slider, "RIGHT", 24, 0)
+        reset:SetText("Reset window size")
+        reset:SetScript("OnClick", function()
+            if OA.ResetUI then OA.ResetUI() end
+            Refresh()
+        end)
+        below = slider
+    end
+
     panel.info = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    panel.info:SetPoint("TOPLEFT", open, "BOTTOMLEFT", 0, -14)
+    panel.info:SetPoint("TOPLEFT", below, "BOTTOMLEFT", 0, below == open and -14 or -24)
     panel.info:SetJustifyH("LEFT")
 
     local help = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     help:SetPoint("TOPLEFT", panel.info, "BOTTOMLEFT", 0, -10)
-    help:SetText("Type /oa for the window, /oa help for every command.")
+    help:SetText("Type /oa for the window, /oa help for every command. Drag the window's corner to resize it.")
 
     panel:SetScript("OnShow", Refresh)
 

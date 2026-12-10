@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.1.3 (unreleased)
+- The main window can be resized: drag its corner and the pages stretch to the new width and
+  height. Shift+drag the corner (or use the new slider in the options) to scale it. Its size,
+  scale and position are remembered; double-click the corner or use "Reset window size" in
+  the options to go back to normal.
 - Fixed: alts were credited with their main's profession Legacy challenges (for example
   Journeyman Alchemist on a character without Alchemy). Only the character's own skill counts now.
 - A guildmate restoring your history after a reinstall can only give back achievements your own

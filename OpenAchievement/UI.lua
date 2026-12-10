@@ -42,7 +42,8 @@ local LB = { r = 0.38, g = 0.66, b = 1.00 }
 local LEGACY_ICON = "Interface\\Icons\\INV_Misc_Rune_01"
 local MAX_TRACKED = 5
 local GOLD_HEX = "|cffffd100"
-local CW = 548        -- width of the scrolling content
+local BASE_CW = 548   -- width of the scrolling content at the normal window size
+local CW = BASE_CW    -- ...and now: it follows the window's width when the window is resized
 local CARD_H = 56
 
 local function Color(fs, t) fs:SetTextColor(t[1], t[2], t[3]) end
@@ -543,6 +544,7 @@ local function Pool(make)
             p.items[p.used] = it
         end
         it:ClearAllPoints()
+        if it.fullWidth then it:SetWidth(CW) end
         it:Show()
         return it
     end, p
@@ -595,6 +597,7 @@ end
 local AcquireCard = Pool(function()
     local r = CreateFrame("Frame", nil, content, "BackdropTemplate")
     r:SetSize(CW, CARD_H)
+    r.fullWidth = true
     r:SetBackdrop(BACKDROP)
 
     r.edge = Tex(r, "ARTWORK", A.r, A.g, A.b, 0.9)
@@ -834,6 +837,7 @@ local BOARD_ROW_H, BOARD_TOP = 28, 20
 local AcquireRow, rowPool = Pool(function()
     local r = CreateFrame("Button", nil, content)
     r:SetSize(CW, BOARD_ROW_H)
+    r.fullWidth = true
     r.bg = Tex(r, "BACKGROUND", 1, 1, 1, 0.02)
     r.bg:SetAllPoints()
     local hl = Tex(r, "HIGHLIGHT", A.r, A.g, A.b, 0.10)
@@ -873,6 +877,7 @@ local WELCOME_H = 112
 local AcquireWelcome = Pool(function()
     local w = CreateFrame("Frame", nil, content, "BackdropTemplate")
     w:SetSize(CW, WELCOME_H)
+    w.fullWidth = true
     w:SetBackdrop(BACKDROP)
     w:SetBackdropColor(unpack(C.bgCard))
     w:SetBackdropBorderColor(A.r, A.g, A.b, 0.7)
@@ -1220,6 +1225,7 @@ local STAT_GROUPS = {
 local AcquireStatRow = Pool(function()
     local r = CreateFrame("Button", nil, content)
     r:SetSize(CW, 22)
+    r.fullWidth = true
     r.bg = Tex(r, "BACKGROUND", 1, 1, 1, 0.03)
     r.bg:SetAllPoints()
     r.hl = Tex(r, "HIGHLIGHT", A.r, A.g, A.b, 0.08)
@@ -1400,6 +1406,7 @@ end)
 local AcquireRecruit = Pool(function()
     local r = CreateFrame("Frame", nil, content)
     r:SetSize(CW, 24)
+    r.fullWidth = true
     r.bg = Tex(r, "BACKGROUND", 1, 1, 1, 0.025)
     r.bg:SetAllPoints()
     r.date = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1447,6 +1454,7 @@ local function DrawRecruitment()
     }
     for i, st in ipairs(stats) do
         local s = AcquireStat()
+        s:SetWidth((CW - 24) / 4)
         s:SetPoint("TOPLEFT", content, "TOPLEFT", (i - 1) * ((CW - 24) / 4 + 8), -y)
         s.value:SetText(st[1])
         s.label:SetText(st[2])
@@ -1701,23 +1709,82 @@ local function Build()
     close:SetPoint("TOPRIGHT", -2, -2)
     close:SetFrameLevel(f:GetFrameLevel() + 30)
 
-    -- Scale: drag the bottom-right corner. The whole window grows or shrinks evenly (so the
-    -- layout never breaks), between 70% and 140%, with its top-left corner staying put.
-    -- Double-click the corner to go back to 100%.
+    -- Size, scale and place, all remembered (OA.db.settings.ui = { w, h, scale, x, y }):
+    --   drag the window        move it
+    --   drag the corner        resize it; the pages stretch to fill the new width and height
+    --   Shift+drag the corner  scale everything (text included), 70% to 140%
+    --   double-click corner    back to the normal size and scale
+    -- The scale is also a slider in the options (OA.SetUIScale).
     local MIN_SCALE, MAX_SCALE = 0.7, 1.4
-    f:SetScale(math.min(MAX_SCALE, math.max(MIN_SCALE, OA.db.settings.uiScale or 1)))
+    -- (Never narrower or shorter than normal: the side list and the leaderboard need the room.
+    -- To make it smaller, scale it down.)
+    local MIN_H, MAX_W, MAX_H = 620, 1400, 1200
+    local ui = OA.db.settings.ui
+    if type(ui) ~= "table" then
+        ui = { scale = tonumber(OA.db.settings.uiScale) } -- 0.1.2 kept only the scale
+        OA.db.settings.ui = ui
+    end
+    OA.db.settings.uiScale = nil
+    local function Num(v, lo, hi, default)
+        v = tonumber(v)
+        if not v or v ~= v then return default end
+        return math.min(hi, math.max(lo, v))
+    end
+    local function SavePlace()
+        local left, top = f:GetLeft(), f:GetTop()
+        if left and top then ui.x, ui.y = left, top end
+    end
+    local function PlaceAt(x, y)
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
+    end
+    f:SetScale(Num(ui.scale, MIN_SCALE, MAX_SCALE, 1))
+    f:SetSize(Num(ui.w, FRAME_W, MAX_W, FRAME_W), Num(ui.h, MIN_H, MAX_H, FRAME_H))
+    if tonumber(ui.x) and tonumber(ui.y) then
+        PlaceAt(ui.x, ui.y)
+    end
+    f:SetResizable(true)
+    if f.SetResizeBounds then
+        f:SetResizeBounds(FRAME_W, MIN_H, MAX_W, MAX_H)
+    else
+        if f.SetMinResize then f:SetMinResize(FRAME_W, MIN_H) end
+        if f.SetMaxResize then f:SetMaxResize(MAX_W, MAX_H) end
+    end
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SavePlace()
+    end)
+
+    -- The pages are redrawn for the new size, at most every 0.05 s while dragging.
+    local redrawQueued = false
+    local function OnResized()
+        local w = f:GetWidth()
+        if not w or w <= 0 then return end
+        CW = math.max(BASE_CW, math.floor(BASE_CW + (w - FRAME_W)))
+        if content then content:SetWidth(CW) end
+        if content and not redrawQueued then
+            redrawQueued = true
+            C_Timer.After(0.05, function()
+                redrawQueued = false
+                OA.UI_Refresh()
+            end)
+        end
+    end
+    f:SetScript("OnSizeChanged", OnResized)
+    OnResized() -- a saved width sets the content width before the pages are built
+
     local function SetScaleKeepingCorner(s)
-        s = math.min(MAX_SCALE, math.max(MIN_SCALE, s))
+        s = Num(s, MIN_SCALE, MAX_SCALE, 1)
         local old = f:GetScale()
         if math.abs(s - old) < 0.001 then return end
         local left, top = f:GetLeft(), f:GetTop()
         f:SetScale(s)
-        if left and top then
-            f:ClearAllPoints()
-            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / s, top * old / s)
-        end
-        OA.db.settings.uiScale = s
+        if left and top then PlaceAt(left * old / s, top * old / s) end
+        ui.scale = s
+        SavePlace()
     end
+    f.SetScaleKeepingCorner = SetScaleKeepingCorner
+
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", -3, 3)
@@ -1726,20 +1793,42 @@ local function Build()
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     grip:SetScript("OnMouseDown", function(self)
-        self.startX = GetCursorPosition() / UIParent:GetEffectiveScale()
-        self.startScale = f:GetScale()
-        self:SetScript("OnUpdate", function()
-            local cx = GetCursorPosition() / UIParent:GetEffectiveScale()
-            -- The window's on-screen width follows the cursor.
-            SetScaleKeepingCorner(self.startScale + (cx - self.startX) / FRAME_W)
-        end)
+        if IsShiftKeyDown() then
+            self.scaling = true
+            self.startX = GetCursorPosition() / UIParent:GetEffectiveScale()
+            self.startScale = f:GetScale()
+            self:SetScript("OnUpdate", function()
+                local cx = GetCursorPosition() / UIParent:GetEffectiveScale()
+                -- The window's on-screen width follows the cursor.
+                SetScaleKeepingCorner(self.startScale + (cx - self.startX) / f:GetWidth())
+            end)
+        else
+            self.scaling = false
+            f:StartSizing("BOTTOMRIGHT")
+        end
     end)
-    grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
-    grip:SetScript("OnDoubleClick", function() SetScaleKeepingCorner(1) end)
+    grip:SetScript("OnMouseUp", function(self)
+        self:SetScript("OnUpdate", nil)
+        if not self.scaling then
+            f:StopMovingOrSizing()
+            ui.w, ui.h = f:GetWidth(), f:GetHeight()
+            SavePlace()
+        end
+        if OA.RefreshOptions then OA.RefreshOptions() end
+    end)
+    f.ResetSize = function()
+        f:SetSize(FRAME_W, FRAME_H)
+        ui.w, ui.h = nil, nil
+        SetScaleKeepingCorner(1)
+        SavePlace()
+        if OA.RefreshOptions then OA.RefreshOptions() end
+    end
+    grip:SetScript("OnDoubleClick", f.ResetSize)
     grip:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Drag to resize the window.", 1, 1, 1)
-        GameTooltip:AddLine("Double-click for the normal size.", 0.6, 0.6, 0.65)
+        GameTooltip:AddLine("Shift+drag to scale it.", 1, 1, 1)
+        GameTooltip:AddLine("Double-click for the normal size and scale.", 0.6, 0.6, 0.65)
         GameTooltip:Show()
     end)
     grip:SetScript("OnLeave", GameTooltip_Hide)
@@ -2139,6 +2228,34 @@ end
 -------------------------------------------------------------------------------
 -- Public
 -------------------------------------------------------------------------------
+-- The window's scale (the options slider). Kept for later if the window isn't built yet.
+function OA.GetUIScale()
+    if f then return f:GetScale() end
+    local ui = OA.db and OA.db.settings.ui
+    return (type(ui) == "table" and tonumber(ui.scale)) or tonumber(OA.db and OA.db.settings.uiScale) or 1
+end
+
+function OA.SetUIScale(s)
+    s = tonumber(s)
+    if not s or not OA.db then return end
+    if f then return f.SetScaleKeepingCorner(s) end
+    local st = OA.db.settings
+    if type(st.ui) ~= "table" then st.ui = {} end
+    st.ui.scale = math.min(1.4, math.max(0.7, s))
+end
+
+-- Normal size and scale, back in the middle of the screen.
+function OA.ResetUI()
+    if not OA.db then return end
+    if f then
+        f.ResetSize()
+        f:ClearAllPoints()
+        f:SetPoint("CENTER")
+    end
+    OA.db.settings.ui = {}
+    OA.db.settings.uiScale = nil
+end
+
 function OA.UI_Refresh()
     RefreshMini()
     if f and f:IsShown() then Refresh() end
