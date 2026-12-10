@@ -37,6 +37,7 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
   frames), and `test_rules.py` (behaviour tests). They need Python with `lupa`:
   `python -I tests/luasmoke.py OpenAchievement` and `python -I tests/test_rules.py OpenAchievement`.
   Run all three before committing.
+- `bug-reports/`: **internal only**, git-ignored. The owner drops tester screenshots and notes here; read them, never commit or quote names from them.
 - `branding/`: logo, icon, banner, social preview, screenshots. `IDEAS.md`: the feature backlog. **Internal only**: it is git-ignored and must never be committed or quoted in public docs, issues or release notes.
 - `.claude/agents/`: two project agents. `addon-auditor` does a read-only full audit (bugs,
   latency, redundancy, oversights, design rules, docs drift). `addon-visionary` generates ideas
