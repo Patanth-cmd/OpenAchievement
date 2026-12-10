@@ -48,7 +48,7 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
 - **Achievement tracker** on screen (up to 5), search and filters, unlock pop-ups and guild chat
   announcements (can be turned off).
 - **Chat links**: `[OA: Achievement Name]` turns into a clickable link for guildmates with the addon.
-- A clean dark window you can resize by dragging its corner (the pages stretch to fit), and
+- A clean dark window you can drag to any size by its corner (the pages rearrange to fit), and
   scale from 70% to 140% with Shift+drag or the slider in the options. Size, scale and
   position are remembered.
 

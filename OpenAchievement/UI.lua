@@ -44,6 +44,7 @@ local MAX_TRACKED = 5
 local GOLD_HEX = "|cffffd100"
 local BASE_CW = 548   -- width of the scrolling content at the normal window size
 local CW = BASE_CW    -- ...and now: it follows the window's width when the window is resized
+local navW = NAV_W    -- the side list's width now (icons only when the window is narrow)
 local CARD_H = 56
 
 local function Color(fs, t) fs:SetTextColor(t[1], t[2], t[3]) end
@@ -528,6 +529,7 @@ end
 -------------------------------------------------------------------------------
 local f, content, scroll, feedPage, feedBox
 local navItems = {}
+local navLabels = {}
 local view = "summary"  -- "summary", "cat:<category>", "feed" or "board"
 local viewing           -- member being looked at (nil = me)
 
@@ -544,7 +546,14 @@ local function Pool(make)
             p.items[p.used] = it
         end
         it:ClearAllPoints()
-        if it.fullWidth then it:SetWidth(CW) end
+        if it.fullWidth then
+            it:SetWidth(CW)
+            -- Rows rearrange themselves for a narrow window (once per width change).
+            if it.Fit and it.fitW ~= CW then
+                it.fitW = CW
+                it:Fit(CW)
+            end
+        end
         it:Show()
         return it
     end, p
@@ -639,6 +648,17 @@ local AcquireCard = Pool(function()
     r.track:SetPoint("BOTTOMRIGHT", r.pbox, "BOTTOMLEFT", -10, 2)
     r.track:SetText("Tracking")
     r.track:SetTextColor(A.r, A.g, A.b)
+
+    -- Narrow: the date and "Tracking" make way for the description (they're in the tooltip).
+    function r:Fit(w)
+        local narrow = w < 420
+        self.desc:SetPoint("RIGHT", self, "RIGHT", narrow and -56 or -150, 0)
+        self.date:SetAlpha(narrow and 0 or 1)
+        self.track:SetAlpha(narrow and 0 or 1)
+        local bw = math.max(40, math.min(200, w - 120))
+        self.prog:SetWidth(bw)
+        self.prog.w = bw
+    end
 
     r:EnableMouse(true)
     r:SetScript("OnEnter", function(self)
@@ -860,6 +880,18 @@ local AcquireRow, rowPool = Pool(function()
 
     r.points = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     r.points:SetPoint("RIGHT", -10, 0)
+
+    r.name:SetWordWrap(false)
+    -- Narrow: the bar slides left, and goes when there's no room.
+    function r:Fit(w)
+        local barX = math.min(290, w - 258)
+        local bar = barX >= 170
+        self.bar:ClearAllPoints()
+        self.bar:SetPoint("LEFT", math.max(barX, 0), 0)
+        self.bar:SetAlpha(bar and 1 or 0)
+        self.count:SetAlpha(bar and 1 or 0)
+        self.name:SetWidth(math.max(40, (bar and barX or w - 60) - 50))
+    end
 
     r:SetScript("OnClick", function(self)
         viewing = (self.member ~= OA.Me()) and self.member or nil
@@ -1240,6 +1272,7 @@ local AcquireStatRow = Pool(function()
     r.next:SetPoint("RIGHT", -110, 0)
     r.next:SetJustifyH("LEFT")
     r.next:SetWordWrap(false)
+    function r:Fit(w) self.next:SetAlpha(w < 480 and 0 or 1) end
     r:SetScript("OnClick", function(self)
         if self.def then OA.OpenTo("cat:" .. self.def.category) end
     end)
@@ -1373,7 +1406,8 @@ end
 local function DrawBoard()
     local list = BoardList()
     Note("MEMBER", 44, 2, C.textMuted)
-    Note("ACHIEVEMENTS", 290, 2, C.textMuted)
+    local barX = math.min(290, CW - 258) -- where the rows put their bar (see the rows' Fit)
+    if barX >= 170 then Note("ACHIEVEMENTS", barX, 2, C.textMuted) end
     Note("POINTS", CW - 10, 2, C.textMuted, true)
     PlaceBoardRows()
     local y = BOARD_TOP + #list * BOARD_ROW_H
@@ -1419,6 +1453,10 @@ local AcquireRecruit = Pool(function()
     r.by:SetPoint("LEFT", 320, 0)
     r.btn = Button(r, "Remove", 54, 16, "danger")
     r.btn:SetPoint("RIGHT", -6, 0)
+    function r:Fit(w)
+        self.by:SetAlpha(w < 440 and 0 or 1)
+        self.level:SetAlpha(w < 330 and 0 or 1)
+    end
     return r
 end)
 
@@ -1452,14 +1490,17 @@ local function DrawRecruitment()
         { thisMonth, "This month" },
         { active, "Active recruiters (30d)" },
     }
+    local cols = CW < 420 and 2 or 4
+    local sw = (CW - 8 * (cols - 1)) / cols
     for i, st in ipairs(stats) do
         local s = AcquireStat()
-        s:SetWidth((CW - 24) / 4)
-        s:SetPoint("TOPLEFT", content, "TOPLEFT", (i - 1) * ((CW - 24) / 4 + 8), -y)
+        s:SetWidth(sw)
+        local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+        s:SetPoint("TOPLEFT", content, "TOPLEFT", col * (sw + 8), -(y + row * 62))
         s.value:SetText(st[1])
         s.label:SetText(st[2])
     end
-    y = y + 62
+    y = y + 62 * math.ceil(#stats / cols)
 
     -- Monthly goal
     local goal = OA.CONFIG.recruitGoal or 25
@@ -1623,6 +1664,8 @@ local function NavLabel(nav, text, anchor, gap)
     local holder = CreateFrame("Frame", nil, nav)
     holder:SetSize(NAV_W, 18)
     holder:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -gap)
+    holder.label = l
+    navLabels[#navLabels + 1] = holder
     return holder
 end
 
@@ -1663,6 +1706,7 @@ local function NavItem(nav, key, label, icon, anchor, cat)
     item.text:SetJustifyH("LEFT")
     item.text:SetWordWrap(false)
     item.text:SetText(label)
+    item.label = label
     local dmask = item:CreateMaskTexture()
     dmask:SetAllPoints(item.dot)
     dmask:SetTexture(ROUND_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
@@ -1675,9 +1719,15 @@ local function NavItem(nav, key, label, icon, anchor, cat)
             self.icon:SetVertexColor(0.75, 0.75, 0.78)
             self.icon:SetDesaturated(false)
         end
+        if self.compact then -- icons only: the name in a tooltip
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(self.label, 1, 1, 1)
+            GameTooltip:Show()
+        end
     end)
     item:SetScript("OnLeave", function()
         PaintNav(viewing or OA.Me())
+        GameTooltip:Hide()
     end)
     item:SetScript("OnClick", function(self)
         view = self.key
@@ -1711,14 +1761,16 @@ local function Build()
 
     -- Size, scale and place, all remembered (OA.db.settings.ui = { w, h, scale, x, y }):
     --   drag the window        move it
-    --   drag the corner        resize it; the pages stretch to fill the new width and height
+    --   drag the corner        resize it, to any size; the pages rearrange to fit (narrow: the
+    --                          side list shows icons only; short: the side list scrolls too)
     --   Shift+drag the corner  scale everything (text included), 70% to 140%
     --   double-click corner    back to the normal size and scale
     -- The scale is also a slider in the options (OA.SetUIScale).
     local MIN_SCALE, MAX_SCALE = 0.7, 1.4
-    -- (Never narrower or shorter than normal: the side list and the leaderboard need the room.
-    -- To make it smaller, scale it down.)
-    local MIN_H, MAX_W, MAX_H = 620, 1400, 1200
+    -- Just enough to keep the corner and a few rows usable; no real upper limit (the window
+    -- stays on screen).
+    local MIN_W, MIN_H, MAX_W, MAX_H = 340, 240, 4000, 4000
+    local COMPACT_W = 600 -- narrower than this: the side list shows icons only
     local ui = OA.db.settings.ui
     if type(ui) ~= "table" then
         ui = { scale = tonumber(OA.db.settings.uiScale) } -- 0.1.2 kept only the scale
@@ -1739,15 +1791,15 @@ local function Build()
         f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
     end
     f:SetScale(Num(ui.scale, MIN_SCALE, MAX_SCALE, 1))
-    f:SetSize(Num(ui.w, FRAME_W, MAX_W, FRAME_W), Num(ui.h, MIN_H, MAX_H, FRAME_H))
+    f:SetSize(Num(ui.w, MIN_W, MAX_W, FRAME_W), Num(ui.h, MIN_H, MAX_H, FRAME_H))
     if tonumber(ui.x) and tonumber(ui.y) then
         PlaceAt(ui.x, ui.y)
     end
     f:SetResizable(true)
     if f.SetResizeBounds then
-        f:SetResizeBounds(FRAME_W, MIN_H, MAX_W, MAX_H)
+        f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H)
     else
-        if f.SetMinResize then f:SetMinResize(FRAME_W, MIN_H) end
+        if f.SetMinResize then f:SetMinResize(MIN_W, MIN_H) end
         if f.SetMaxResize then f:SetMaxResize(MAX_W, MAX_H) end
     end
     f:SetScript("OnDragStop", function(self)
@@ -1757,10 +1809,13 @@ local function Build()
 
     -- The pages are redrawn for the new size, at most every 0.05 s while dragging.
     local redrawQueued = false
+    local Layout -- the side list's wide/compact layout (set up with the side list below)
     local function OnResized()
         local w = f:GetWidth()
         if not w or w <= 0 then return end
-        CW = math.max(BASE_CW, math.floor(BASE_CW + (w - FRAME_W)))
+        if Layout then Layout(w < COMPACT_W) end
+        -- The content is what's left of the window beside the side list (548 at normal size).
+        CW = math.max(100, math.floor(w - navW - (FRAME_W - NAV_W - BASE_CW)))
         if content then content:SetWidth(CW) end
         if content and not redrawQueued then
             redrawQueued = true
@@ -1771,7 +1826,6 @@ local function Build()
         end
     end
     f:SetScript("OnSizeChanged", OnResized)
-    OnResized() -- a saved width sets the content width before the pages are built
 
     local function SetScaleKeepingCorner(s)
         s = Num(s, MIN_SCALE, MAX_SCALE, 1)
@@ -1833,7 +1887,7 @@ local function Build()
     end)
     grip:SetScript("OnLeave", GameTooltip_Hide)
 
-    -- Side nav
+    -- Side nav. The list scrolls (mouse wheel) when the window is too short for it.
     local nav = CreateFrame("Frame", nil, f)
     nav:SetPoint("TOPLEFT", 4, -4)
     nav:SetPoint("BOTTOMLEFT", 4, 4)
@@ -1846,30 +1900,66 @@ local function Build()
     navDiv:SetPoint("BOTTOMRIGHT")
 
     local brand = CreateFrame("Frame", nil, nav)
-    brand:SetSize(NAV_W, 40)
+    brand:SetHeight(40)
     brand:SetPoint("TOPLEFT")
-    -- The logo's nameplate (512x128 texture, so 4:1).
+    brand:SetPoint("TOPRIGHT")
+    -- The logo's nameplate (512x128 texture, so 4:1); just the icon when the list is narrow.
     local brandLogo = brand:CreateTexture(nil, "OVERLAY")
     brandLogo:SetSize(NAV_W - 14, (NAV_W - 14) / 4)
     brandLogo:SetPoint("CENTER", 0, 0)
     brandLogo:SetTexture(MEDIA .. "Banner")
+    local brandIcon = brand:CreateTexture(nil, "OVERLAY")
+    brandIcon:SetSize(26, 26)
+    brandIcon:SetPoint("CENTER", 0, 0)
+    brandIcon:SetTexture(OA_ICON)
+    brandIcon:Hide()
     local brandLine = Tex(brand, "ARTWORK", unpack(C.divider))
     brandLine:SetHeight(1)
     brandLine:SetPoint("BOTTOMLEFT", 8, 0)
     brandLine:SetPoint("BOTTOMRIGHT", -8, 0)
 
-    local anchor = NavLabel(nav, "ACHIEVEMENTS", brand, 8)
-    anchor = NavItem(nav, "summary", "Summary", "Interface\\Icons\\INV_Scroll_03", anchor)
-    for _, cat in ipairs(CATS) do
-        anchor = NavItem(nav, "cat:" .. cat, cat, CatIcon(cat), anchor, cat)
+    local navScroll = CreateFrame("ScrollFrame", nil, nav)
+    navScroll:SetPoint("TOPLEFT", brand, "BOTTOMLEFT")
+    local navList = CreateFrame("Frame", nil, navScroll)
+    navList:SetWidth(NAV_W)
+    navScroll:SetScrollChild(navList)
+    local top = CreateFrame("Frame", nil, navList)
+    top:SetSize(1, 1)
+    top:SetPoint("TOPLEFT", 0, 1)
+
+    local listH = 0
+    local function Label(text, anchor, gap)
+        listH = listH + 18 + gap
+        return NavLabel(navList, text, anchor, gap)
     end
-    anchor = NavLabel(nav, "LEGACY", anchor, 10)
-    anchor = NavItem(nav, "legacy", "Challenges", LEGACY_ICON, anchor)   -- under the LEGACY heading
-    anchor = NavItem(nav, "stats", "Statistics", "Interface\\Icons\\INV_Misc_Book_09", anchor)
-    anchor = NavLabel(nav, "GUILD", anchor, 10)
-    anchor = NavItem(nav, "feed", "Guild Feed", "Interface\\Icons\\INV_Misc_Note_01", anchor)
-    anchor = NavItem(nav, "recruit", "Recruitment", "Interface\\Icons\\Ability_Warrior_BattleShout", anchor)
-    NavItem(nav, "board", "Leaderboard", "Interface\\Icons\\INV_BannerPVP_01", anchor)
+    local function Item(...)
+        listH = listH + NAV_ITEM_H
+        return NavItem(navList, ...)
+    end
+    local anchor = Label("ACHIEVEMENTS", top, 8)
+    anchor = Item("summary", "Summary", "Interface\\Icons\\INV_Scroll_03", anchor)
+    for _, cat in ipairs(CATS) do
+        anchor = Item("cat:" .. cat, cat, CatIcon(cat), anchor, cat)
+    end
+    anchor = Label("LEGACY", anchor, 10)
+    anchor = Item("legacy", "Challenges", LEGACY_ICON, anchor)   -- under the LEGACY heading
+    anchor = Item("stats", "Statistics", "Interface\\Icons\\INV_Misc_Book_09", anchor)
+    anchor = Label("GUILD", anchor, 10)
+    anchor = Item("feed", "Guild Feed", "Interface\\Icons\\INV_Misc_Note_01", anchor)
+    anchor = Item("recruit", "Recruitment", "Interface\\Icons\\Ability_Warrior_BattleShout", anchor)
+    Item("board", "Leaderboard", "Interface\\Icons\\INV_BannerPVP_01", anchor)
+    listH = listH + 6
+    navList:SetHeight(listH)
+
+    local function ClampNavScroll(v)
+        local maxV = math.max(0, listH - (navScroll:GetHeight() or 0))
+        navScroll:SetVerticalScroll(math.min(maxV, math.max(0, v or navScroll:GetVerticalScroll() or 0)))
+    end
+    navScroll:EnableMouseWheel(true)
+    navScroll:SetScript("OnMouseWheel", function(self, delta)
+        ClampNavScroll((self:GetVerticalScroll() or 0) - delta * NAV_ITEM_H * 2)
+    end)
+    navScroll:SetScript("OnSizeChanged", function() ClampNavScroll() end)
 
     local pop = Button(nav, "Chat window", NAV_W - 24, 22, "secondary")
     pop:SetPoint("BOTTOM", 0, 10)
@@ -1877,14 +1967,52 @@ local function Build()
 
     -- Content area
     local cc = CreateFrame("Frame", nil, f)
-    cc:SetPoint("TOPLEFT", NAV_W + 6, -4)
     cc:SetPoint("BOTTOMRIGHT", -4, 4)
+
+    -- Wide: names beside the icons. Compact (narrow window): icons only, names in tooltips,
+    -- and the chat window button gives its room to the list (the Guild Feed page has one).
+    local compactNow
+    Layout = function(compact)
+        if compact == compactNow then return end
+        compactNow = compact
+        navW = compact and 40 or NAV_W
+        nav:SetWidth(navW)
+        navList:SetWidth(navW)
+        brandLogo:SetShown(not compact)
+        brandIcon:SetShown(compact)
+        pop:SetShown(not compact)
+        navScroll:SetPoint("BOTTOMRIGHT", nav, "BOTTOMRIGHT", 0, compact and 4 or 40)
+        for _, h in ipairs(navLabels) do
+            h:SetWidth(navW)
+            h.label:SetShown(not compact)
+        end
+        for _, item in ipairs(navItems) do
+            item.compact = compact
+            item:SetWidth(navW)
+            item.text:SetShown(not compact)
+            item.icon:ClearAllPoints()
+            item.icon:SetPoint("LEFT", compact and 9 or 12, 0)
+            item.dot:ClearAllPoints()
+            if compact then
+                item.dot:SetPoint("TOPRIGHT", -3, -3)
+            else
+                item.dot:SetPoint("RIGHT", -12, 0)
+            end
+        end
+        cc:SetPoint("TOPLEFT", f, "TOPLEFT", navW + 6, -4)
+        ClampNavScroll()
+    end
+    Layout((f:GetWidth() or FRAME_W) < COMPACT_W)
+
     local ccBg = Tex(cc, "BACKGROUND", unpack(C.bgContent))
     ccBg:SetAllPoints()
 
     f.title = cc:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     f.title:SetPoint("TOPLEFT", 16, -16)
     f.title:SetTextColor(A.r, A.g, A.b)
+    f.title:SetJustifyH("LEFT")
+    f.title:SetWordWrap(false)
+    f.cc = cc
 
     f.sub = cc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     f.sub:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -5)
@@ -2043,7 +2171,12 @@ local function Build()
     fpHint:SetPoint("LEFT", fpPop, "RIGHT", 12, 0)
     fpHint:SetText("Hover a name for details, click to open it. Shift+wheel jumps to top/bottom.")
     Color(fpHint, C.textMuted)
+    fpHint:SetPoint("RIGHT", feedPage, "RIGHT", -4, 0)
+    fpHint:SetJustifyH("LEFT")
+    fpHint:SetWordWrap(false)
     feedPage:Hide()
+
+    OnResized() -- the saved size: side list layout and content width, before the first draw
 end
 
 local function Refresh()
@@ -2076,11 +2209,19 @@ local function Refresh()
     feedPage:SetShown(view == "feed")
     -- The search box sits where the header button would be when there isn't one, and the
     -- subtitle stops short of whatever is on its right.
+    -- A narrow window gets a shorter search box, and the subtitle goes when there's no room.
+    local ccW = f.cc:GetWidth() or (FRAME_W - NAV_W - 10)
+    if ccW <= 0 then ccW = f:GetWidth() - navW - 10 end
+    local sw = ccW < 460 and 96 or 150
+    f.search:SetWidth(sw)
     local right = (f.back:IsShown() or f.legacyBtn:IsShown() or f.logBtn:IsShown()) and -152 or -44
     f.search:ClearAllPoints()
     f.search:SetPoint("TOPRIGHT", right, -37)
-    if searchable then right = right - 150 - (f.filter:IsShown() and 82 or 0) end
+    if searchable then right = right - sw - (f.filter:IsShown() and 82 or 0) end
     f.sub:SetPoint("RIGHT", f.title:GetParent(), "RIGHT", right - 10, 0)
+    f.sub:SetShown(ccW + right - 26 > 60)
+    -- The title stops short of the points in the top right corner (about 190 wide).
+    f.title:SetWidth(math.max(60, ccW - 16 - 190))
 
     local h = 0
     if view == "legacy" and not searching then
@@ -2158,9 +2299,9 @@ local function BuildMini()
     mini:SetMovable(true)
     mini:SetResizable(true)
     if mini.SetResizeBounds then
-        mini:SetResizeBounds(240, 90, 800, 600)
+        mini:SetResizeBounds(160, 60, 4000, 4000)
     elseif mini.SetMinResize then
-        mini:SetMinResize(240, 90)
+        mini:SetMinResize(160, 60)
     end
     mini:EnableMouse(true)
     mini:RegisterForDrag("LeftButton")
