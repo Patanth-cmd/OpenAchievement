@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.1.3 (unreleased)
+## 0.1.3 (2026-12-10)
+- Fixed: pet achievements didn't count vanity pets kept as items. Pet items in your bags now
+  count (each kind once), and so do the ones in your bank once you've opened it. `/oa verify`
+  shows where the pet count comes from.
+- New: a Characters page lists every character on your account (level, guild, points) and
+  opens any of them to see what they've earned, even alts in another guild. It reads only
+  your own saved data, so an alt just needs to have logged in once. Right-click to hide one.
 - The main window has no set size any more: drag its corner to make it any size, smaller or
   larger, and the pages rearrange to fit. In a narrow window the side list shows icons only
   (names in tooltips); in a short one it scrolls. Shift+drag the corner (or use the new slider

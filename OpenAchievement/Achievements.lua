@@ -55,7 +55,8 @@ OA.CONFIG = {
 --                          (its English <skillName> is checked too)
 --              stat        the game statistic <stat> (an id, or a list summed) reaches <target>
 --              mounts      have <target> mounts ("Mounts owned" statistic)
---              pets        have <target> pets ("Vanity pets owned" statistic)
+--              pets        have <target> pets (the most of: "Vanity pets owned" statistic,
+--                          companions, pet journal, kinds of pet items in bags and bank)
 --              recruits    recruit <target> people (see the Recruitment page)
 --              chat        say <phrase> in guild chat (the whole message, any capitals)
 --            and, made at runtime from the Legacy pane (Legacy.lua): legacy

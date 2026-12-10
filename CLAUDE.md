@@ -43,11 +43,11 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
   latency, redundancy, oversights, design rules, docs drift). `addon-visionary` generates ideas
   and keeps the mission and theme true; it may only edit `IDEAS.md`, and only when asked.
 
-## Current state (2026-12-08)
-- 0.1.2 is released on CurseForge and GitHub. It was confirmed running in game: Feats and
-  Holidays show, and the Onyxia attunement (quest 6502/6602) unlocked correctly.
-- main holds **0.1.3 (unreleased)**: the code-review fixes listed in CHANGELOG.md. The toc still
-  says 0.1.2; bump it when releasing.
+## Current state (2026-12-10)
+- 0.1.3 is released on CurseForge and GitHub (resizable window, alt-safe Legacy, Characters
+  page, pet items counted, rename fixes). 0.1.2 was confirmed running in game.
+- Not yet confirmed in game: pet items being classID 15 / subclass 2 on 1.60.1 (`/oa verify`
+  prints a "Pets:" line), and the Characters page with alts in another guild.
 - The repo is public. The README screenshots are current (0.1.2 UI).
 - Owner to-dos: upload `branding/social/OpenAchievement-social-1280x640.png` as the GitHub social
   preview, and add the screenshots to CurseForge's Images.

@@ -233,7 +233,17 @@ local function CatIcon(cat)
     return first and first.iconPath or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 
+-- An alt of mine being looked at whose records are in another guild's data (or I'm not in
+-- a guild right now): { name, gkey }. nil for anyone in the current guild's data.
+local altView
+
+-- The guild data key a name's records come from (nil = the current guild).
+local function ViewGkey(name)
+    return altView and altView.name == name and altView.gkey or nil
+end
+
 local function MemberRecords(name)
+    if ViewGkey(name) then return OA.RecordsIn(altView.gkey, name) or {} end
     local gd = OA.GuildData()
     return (gd and gd.members[name]) or {}
 end
@@ -297,7 +307,9 @@ end
 OA.IsHidden = Hidden
 
 -- tt defaults to GameTooltip; chat links use ItemRefTooltip (ChatLinks.lua).
-local function AchTooltip(owner, def, rec, anchor, tt, canTrack)
+-- otherGuild: a card of my alt from another guild's data, where the current guild's
+-- "earned by" and "still needs" lists say nothing about it.
+local function AchTooltip(owner, def, rec, anchor, tt, canTrack, otherGuild)
     tt = tt or GameTooltip
     tt:SetOwner(owner, anchor or "ANCHOR_RIGHT")
     if Hidden(def, rec) then
@@ -316,7 +328,7 @@ local function AchTooltip(owner, def, rec, anchor, tt, canTrack)
     elseif OA.ZoneProblem and OA.ZoneProblem(def) then
         tt:AddLine(OA.ZoneProblem(def), 1, 0.5, 0.3, true)
     end
-    local who = OA.EarnedBy(def.id)
+    local who = otherGuild and {} or OA.EarnedBy(def.id)
     if #who > 0 then
         tt:AddLine(" ")
         tt:AddLine(("Earned by %d guild member%s:"):format(#who, #who == 1 and "" or "s"), 0.85, 0.85, 0.87)
@@ -327,7 +339,7 @@ local function AchTooltip(owner, def, rec, anchor, tt, canTrack)
         if #who > 10 then tt:AddLine(("  ...and %d more"):format(#who - 10), 0.5, 0.5, 0.55) end
     end
     -- Raids and attunements: guildmates with the addon who still need it, online first.
-    if OA.WantsWhoNeeds and OA.WantsWhoNeeds(def) then
+    if not otherGuild and OA.WantsWhoNeeds and OA.WantsWhoNeeds(def) then
         local need = OA.StillNeeds(def.id)
         if #need > 0 then
             tt:AddLine(" ")
@@ -341,8 +353,8 @@ local function AchTooltip(owner, def, rec, anchor, tt, canTrack)
             tt:AddLine("  " .. table.concat(parts, ", ") .. (#need > 8 and ("  ...and %d more"):format(#need - 8) or ""), 1, 1, 1, true)
         end
     end
-    -- Looking at someone else's: whether I have it.
-    if rec ~= OA.GetRecord(OA.Me(), def.id) then
+    -- Looking at someone else's: whether I have it (not known when I'm not in a guild).
+    if OA.GuildData() and rec ~= OA.GetRecord(OA.Me(), def.id) then
         local mine = OA.GetRecord(OA.Me(), def.id)
         if OA.IsEarnedRec(mine) then
             tt:AddLine("You earned it " .. date("%d %b %Y", mine.t), 0.3, 1, 0.3)
@@ -519,7 +531,7 @@ local function MakeFeedBox(parent)
         local id = link:match("oaach:([%w_]+)")
         local def = id and OA.byId[id]
         if not def then return end
-        if IsShiftKeyDown() then OA.ShareAchievement(def) else OA.OpenTo("cat:" .. def.category) end
+        if IsShiftKeyDown() then OA.ShareAchievement(def) else OA.OpenMine("cat:" .. def.category) end
     end)
     return smf
 end
@@ -530,7 +542,7 @@ end
 local f, content, scroll, feedPage, feedBox
 local navItems = {}
 local navLabels = {}
-local view = "summary"  -- "summary", "cat:<category>", "feed" or "board"
+local view = "summary"  -- "summary", "chars", "cat:<category>", "feed" or "board"
 local viewing           -- member being looked at (nil = me)
 
 -- Simple widget pools, refilled on every refresh.
@@ -678,7 +690,7 @@ local AcquireCard = Pool(function()
             GameTooltip:Show()
             return
         end
-        AchTooltip(self, self.def, self.rec, nil, nil, self.mine)
+        AchTooltip(self, self.def, self.rec, nil, nil, self.mine, altView ~= nil and viewing == altView.name)
     end)
     r:SetScript("OnMouseUp", function(self, mouse)
         if self.legacy then
@@ -893,11 +905,36 @@ local AcquireRow, rowPool = Pool(function()
         self.name:SetWidth(math.max(40, (bar and barX or w - 60) - 50))
     end
 
-    r:SetScript("OnClick", function(self)
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            if self.isChar and self.member ~= OA.Me() then
+                GameTooltip:Hide()
+                OA.HideCharacter(self.member)
+                OA.UI_Refresh()
+            end
+            return
+        end
         viewing = (self.member ~= OA.Me()) and self.member or nil
+        local g = self.isChar and self.gkey or nil
+        if g == OA.GuildKey() then g = nil end
+        altView = (viewing and g) and { name = viewing, gkey = g } or nil
         view = "summary"
         OA.UI_Refresh()
     end)
+    -- Character rows: when they were last played, and what the clicks do.
+    r:SetScript("OnEnter", function(self)
+        if not self.isChar then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(OA.ShortName(self.member), A.r, A.g, A.b)
+        if self.seen then GameTooltip:AddLine("Last played " .. date("%d %b %Y", self.seen), 0.85, 0.85, 0.87) end
+        GameTooltip:AddLine("Click to see their achievements.", 0.45, 0.45, 0.5)
+        if self.member ~= OA.Me() then
+            GameTooltip:AddLine("Right-click to hide (it comes back when it logs in).", 0.45, 0.45, 0.5)
+        end
+        GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", GameTooltip_Hide)
     return r
 end)
 
@@ -957,7 +994,7 @@ local function DrawSummary(name, isMe)
         y = DrawWelcome(y)
     end
     y = SectionHeader("Recent Achievements", y)
-    local recent = OA.RecentFor(name, 4)
+    local recent = OA.RecentFor(name, 4, ViewGkey(name))
     if #recent == 0 then
         Note(isMe and "Nothing earned yet. Get out there!" or "Nothing earned yet.", 6, y, C.textMuted)
         y = y + 24
@@ -988,8 +1025,8 @@ local function DrawSummary(name, isMe)
     end
 
     local half = (CW - 8) / 2
-    -- The guild's goal for the week (on everyone's summary).
-    if OA.WeeklyGoal then
+    -- The guild's goal for the week (on everyone's summary, but not an alt's from another guild).
+    if OA.WeeklyGoal and OA.GuildData() and not ViewGkey(name) then
         y = y + 12
         y = SectionHeader("This Week in the Guild", y)
         local cur, goal, top, topN, ends = OA.WeeklyGoal()
@@ -1009,10 +1046,10 @@ local function DrawSummary(name, isMe)
 
     y = y + 12
     y = SectionHeader("Progress Overview", y)
-    local pts, n = OA.MemberStats(name)
+    local pts, n = OA.StatsIn(ViewGkey(name), name)
     -- Someone else: what we have in common.
-    if not isMe and OA.Compare then
-        local both, theirs, mineOnly = OA.Compare(name, OA.Me())
+    if not isMe and OA.Compare and OA.GuildData() then
+        local both, theirs, mineOnly = OA.Compare(name, OA.Me(), ViewGkey(name))
         Note(("You both have %d. They have %d you don't; you have %d they don't."):format(both, theirs, mineOnly),
             6, y - 4, C.textDesc)
         y = y + 18
@@ -1274,7 +1311,7 @@ local AcquireStatRow = Pool(function()
     r.next:SetWordWrap(false)
     function r:Fit(w) self.next:SetAlpha(w < 480 and 0 or 1) end
     r:SetScript("OnClick", function(self)
-        if self.def then OA.OpenTo("cat:" .. self.def.category) end
+        if self.def then OA.OpenMine("cat:" .. self.def.category) end
     end)
     r:SetScript("OnEnter", function(self)
         if self.def then AchTooltip(self, self.def, OA.GetRecord(OA.Me(), self.def.id)) end
@@ -1373,6 +1410,7 @@ end
 local function FillRow(r, i, e)
     r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(BOARD_TOP + (i - 1) * BOARD_ROW_H))
     r.member = e.name
+    r.isChar, r.gkey, r.seen = nil, nil, nil
     r.bg:SetAlpha(i % 2 == 0 and 1 or 0)
     r.rank:SetText(i .. ".")
     local rc = RANK_COLORS[i]
@@ -1416,6 +1454,41 @@ local function DrawBoard()
         y = y + 24
     end
     return y
+end
+
+-- My characters on this account (from this client's own saved data).
+local function DrawChars()
+    local list = OA.MyCharacters()
+    Note("LEVEL", 32, 2, C.textMuted, true)
+    Note("CHARACTER", 44, 2, C.textMuted)
+    local barX = math.min(290, CW - 258) -- where the rows put their bar (see the rows' Fit)
+    if barX >= 170 then Note("ACHIEVEMENTS", barX, 2, C.textMuted) end
+    Note("POINTS", CW - 10, 2, C.textMuted, true)
+    local total = #OA.ACHIEVEMENTS
+    for i, e in ipairs(list) do
+        local r = AcquireRow()
+        r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(BOARD_TOP + (i - 1) * BOARD_ROW_H))
+        r.member, r.isChar, r.gkey, r.seen = e.name, true, e.guild, e.seen
+        r.bg:SetAlpha(i % 2 == 0 and 1 or 0)
+        r.rank:SetText(e.level and tostring(e.level) or "")
+        Color(r.rank, C.textDesc)
+        local cc = e.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[e.class]
+        local shown = (cc and Hex(cc.r, cc.g, cc.b) or "|cffd9d9de") .. OA.ShortName(e.name) .. "|r"
+        if e.me then shown = shown .. MUTED_HEX .. " (you)|r" end
+        local g = OA.GuildLabel(e.guild)
+        if e.me and g and not OA.GuildKey() then g = g .. ", left" end
+        shown = shown .. MUTED_HEX .. "  " .. (g or "no guild") .. "|r"
+        r.name:SetText(shown)
+        r.bar:SetProgress(e.n, total, "")
+        r.count:SetText(e.n .. " / " .. total)
+        Color(r.count, C.textDesc)
+        r.points:SetText(e.pts)
+        r.points:SetTextColor(A.r, A.g, A.b)
+    end
+    local y = BOARD_TOP + #list * BOARD_ROW_H + 12
+    Note("Log in on a character once (in a guild) and its achievements show here.", 6, y, C.textMuted)
+    Note("Right-click one to hide it; it comes back the next time it logs in.", 6, y + 16, C.textMuted)
+    return y + 40
 end
 
 local function ClassName(class)
@@ -1938,6 +2011,7 @@ local function Build()
     end
     local anchor = Label("ACHIEVEMENTS", top, 8)
     anchor = Item("summary", "Summary", "Interface\\Icons\\INV_Scroll_03", anchor)
+    anchor = Item("chars", "Characters", "Interface\\Icons\\INV_Misc_Head_Human_01", anchor)
     for _, cat in ipairs(CATS) do
         anchor = Item("cat:" .. cat, cat, CatIcon(cat), anchor, cat)
     end
@@ -2131,7 +2205,7 @@ local function Build()
 
     f.back = Button(cc, "Back to mine", 100, 18, "primary")
     f.back:SetPoint("TOPRIGHT", -44, -38)
-    f.back:SetScript("OnClick", function() viewing = nil; OA.UI_Refresh() end)
+    f.back:SetScript("OnClick", function() viewing, altView = nil, nil; OA.UI_Refresh() end)
 
     f.logBtn = Button(cc, "Log a recruit", 100, 18, "primary")
     f.logBtn:SetPoint("TOPRIGHT", -44, -38)
@@ -2185,10 +2259,11 @@ local function Refresh()
     f.title:SetTextColor(A.r, A.g, A.b)
     -- Legacy and Statistics are always this character's own (the game doesn't share them).
     if view == "legacy" or view == "stats" then viewing = nil end
+    if not viewing then altView = nil end
     local me = OA.Me()
     local name = viewing or me
     local isMe = name == me
-    local pts, n = OA.MemberStats(name)
+    local pts, n = OA.StatsIn(ViewGkey(name), name)
     local whose = isMe and "You have" or (OA.ShortName(name) .. " has")
 
     f.points:SetText(pts)
@@ -2201,7 +2276,7 @@ local function Refresh()
     local searching = searchable and searchText ~= ""
     f.search:SetShown(searchable)
     f.filter:SetShown(searchable and view ~= "summary" or searching)
-    f.back:SetShown(not isMe and not guildPage and view ~= "legacy" and view ~= "stats")
+    f.back:SetShown(not isMe and not guildPage and view ~= "legacy" and view ~= "stats" and view ~= "chars")
     f.logBtn:SetShown(view == "recruit" and OA.GuildData() ~= nil)
     f.legacyBtn:SetShown(view == "legacy" and not searching and ToggleLegacySystemUI ~= nil)
     if f.legacyBtn:IsShown() then f.back:Hide() end
@@ -2238,7 +2313,12 @@ local function Refresh()
         local found
         h, found = DrawSearch(searchText, name, isMe)
         f.sub:SetText(("%d result%s for \"%s\"."):format(found, found == 1 and "" or "s", searchText))
-    elseif not OA.GuildData() then
+    elseif view == "chars" then
+        f.title:SetText("Characters")
+        f.sub:SetText("Your characters on this account. Click one to see their achievements.")
+        f.points:SetText((OA.StatsIn(nil, me)))
+        h = DrawChars()
+    elseif not OA.GuildData() and (guildPage or not altView) then
         f.title:SetText("OpenAchievement")
         f.sub:SetText("Join the guild to start earning achievements.")
     elseif view == "feed" then
@@ -2264,11 +2344,12 @@ local function Refresh()
         h = DrawCategory(cat, name, isMe)
     else
         f.title:SetText(isMe and "Summary" or (OA.ShortName(name) .. "'s Achievements"))
-        f.sub:SetText(("%s earned %d of %d achievements."):format(whose, n, #OA.ACHIEVEMENTS))
+        local where = ViewGkey(name) and ("  (in %s)"):format(OA.GuildLabel(ViewGkey(name))) or ""
+        f.sub:SetText(("%s earned %d of %d achievements.%s"):format(whose, n, #OA.ACHIEVEMENTS, where))
         h = DrawSummary(name, isMe)
     end
     content:SetHeight(math.max(h, 1))
-    PaintNav(name)
+    PaintNav(view == "chars" and me or name)
 end
 
 -------------------------------------------------------------------------------
@@ -2412,9 +2493,16 @@ function OA.OpenTo(key)
     Refresh()
 end
 
+-- Open one of my own pages (from a link, the tracker or a statistic: always about me).
+function OA.OpenMine(key)
+    viewing, altView = nil, nil
+    OA.OpenTo(key)
+end
+
 -- Open a guild member's summary (nil or my own name: mine).
 function OA.ViewMember(name)
     viewing = (name and name ~= OA.Me()) and name or nil
+    altView = nil
     OA.OpenTo("summary")
 end
 
@@ -2493,7 +2581,7 @@ local function TrackerLine(i)
             OA.ToggleTrack(self.def)
             if f and f:IsShown() then OA.UI_Refresh() end
         else
-            OA.OpenTo("cat:" .. self.def.category)
+            OA.OpenMine("cat:" .. self.def.category)
         end
     end)
     l:SetScript("OnEnter", function(self)

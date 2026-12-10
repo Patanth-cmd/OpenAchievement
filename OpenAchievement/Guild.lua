@@ -144,10 +144,10 @@ end
 -------------------------------------------------------------------------------
 -- What two members have in common: for the compare line on someone else's summary.
 -------------------------------------------------------------------------------
-function OA.Compare(a, b)
-    local gd = OA.GuildData()
-    local ma = gd and gd.members[a] or {}
-    local mb = gd and gd.members[b] or {}
+-- gkeyA: the guild data a's records are in, when it isn't the current guild (an alt).
+function OA.Compare(a, b, gkeyA)
+    local ma = OA.RecordsIn(gkeyA, a) or {}
+    local mb = OA.RecordsIn(nil, b) or {}
     local both, onlyA, onlyB = 0, 0, 0
     for _, def in ipairs(OA.ACHIEVEMENTS) do
         local x = ma[def.id] and ma[def.id].t

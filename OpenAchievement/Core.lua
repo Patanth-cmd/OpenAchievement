@@ -176,6 +176,50 @@ end
 -- Old keys for this character without a surname ("Patanth-") are folded into Me().
 -- Runs at every login (cheap, and does nothing once the keys are right), so each alt's
 -- own surname-less entries are folded in when that alt logs in.
+-- Folds one character's saved data into another's (the same character under two names:
+-- an old surname-less key, or the name before a rename). Day counts keep the larger,
+-- counters add up, gold keeps the larger, tracked and bank pets are merged.
+function OA.MergeCharData(dst, src)
+    if type(dst) ~= "table" or type(src) ~= "table" then return end
+    if dst.dayCount or src.dayCount then
+        dst.dayCount = math.max(tonumber(dst.dayCount) or 0, tonumber(src.dayCount) or 0)
+    end
+    if type(src.days) == "table" then
+        dst.days = type(dst.days) == "table" and dst.days or {}
+        for key, sd in pairs(src.days) do
+            local dd = dst.days[key]
+            if type(sd) == "table" and (type(dd) ~= "table" or (sd.n or 0) > (dd.n or 0)) then dst.days[key] = sd end
+        end
+    end
+    if type(src.counters) == "table" then
+        dst.counters = type(dst.counters) == "table" and dst.counters or {}
+        for k, v in pairs(src.counters) do
+            if type(v) == "number" then dst.counters[k] = (tonumber(dst.counters[k]) or 0) + v end
+        end
+    end
+    for _, k in ipairs({ "goldIn", "goldOut" }) do
+        if type(src[k]) == "number" then dst[k] = math.max(tonumber(dst[k]) or 0, src[k]) end
+    end
+    if type(src.tracked) == "table" then -- a list of ids
+        dst.tracked = type(dst.tracked) == "table" and dst.tracked or {}
+        local have = {}
+        for _, id in ipairs(dst.tracked) do have[id] = true end
+        for _, id in ipairs(src.tracked) do
+            if not have[id] then
+                have[id] = true
+                dst.tracked[#dst.tracked + 1] = id
+            end
+        end
+    end
+    if type(src.bankPets) == "table" then -- a set of item ids
+        dst.bankPets = type(dst.bankPets) == "table" and dst.bankPets or {}
+        for id in pairs(src.bankPets) do dst.bankPets[id] = true end
+    end
+    for _, k in ipairs({ "class", "level", "guild", "seen" }) do
+        if dst[k] == nil then dst[k] = src[k] end
+    end
+end
+
 local function MigrateNames()
     local db = OA.db
     if not db then return end
@@ -223,16 +267,7 @@ local function MigrateNames()
         end
         gd.legacy = nil -- the old Legacy page's data; dungeons are achievements now
     end
-    Rekey(db.chars, function(dst, src)
-        if dst.dayCount or src.dayCount then
-            dst.dayCount = math.max(dst.dayCount or 0, src.dayCount or 0)
-        end
-        for key, sd in pairs(src.days or {}) do
-            dst.days = dst.days or {}
-            local dd = dst.days[key]
-            if not dd or (sd.n or 0) > (dd.n or 0) then dst.days[key] = sd end
-        end
-    end)
+    Rekey(db.chars, OA.MergeCharData)
     OA.recVersion = (OA.recVersion or 0) + 1
 end
 OA.MigrateNames = MigrateNames
@@ -415,6 +450,107 @@ function OA.MemberStats(name)
     return s[1], s[2]
 end
 
+-------------------------------------------------------------------------------
+-- My characters: every character on this account that has logged in with the addon.
+-- The saved data is account-wide, so an alt's achievements are already here from its own
+-- last session (in its own guild's data). Read only on this client: nothing is sent.
+-------------------------------------------------------------------------------
+-- Records of one member in a given guild's data (nil = the current guild).
+function OA.RecordsIn(gkey, name)
+    if not gkey then
+        local gd = OA.GuildData()
+        return gd and gd.members[name]
+    end
+    local gd = OA.db and OA.db.guilds[gkey]
+    local m = type(gd) == "table" and type(gd.members) == "table" and gd.members[name]
+    return type(m) == "table" and m or nil
+end
+
+-- Points and count from a given guild's data (nil = the current guild, cached).
+function OA.StatsIn(gkey, name)
+    if not gkey or gkey == OA.GuildKey() then return OA.MemberStats(name) end
+    local pts, n = 0, 0
+    for id, rec in pairs(OA.RecordsIn(gkey, name) or {}) do
+        local def = OA.byId[id]
+        if def and type(rec) == "table" and rec.t then
+            pts = pts + def.points
+            n = n + 1
+        end
+    end
+    return pts, n
+end
+
+-- Remembered at each login and level-up, for the Characters page.
+function OA.NoteCharacter(level)
+    local me = OA.Me()
+    if not me or not OA.db then return end
+    local c = OA.CharData()
+    local _, class = UnitClass("player")
+    if type(class) == "string" then c.class = class end
+    level = tonumber(level) or UnitLevel("player")
+    if type(level) == "number" and level > 0 then c.level = level end
+    local key = OA.GuildKey()
+    if key then c.guild = key end -- kept after leaving: their records stay with that guild
+    c.seen = time()
+    c.hidden = nil -- logging in brings a hidden character back
+end
+
+-- The guild whose data holds a character's records: the one saved at login, or for a
+-- character not seen since before this version, the guild data holding most of its records.
+local function CharGuild(name, c)
+    local guilds = OA.db.guilds
+    if type(c.guild) == "string" and type(guilds[c.guild]) == "table" then return c.guild end
+    local best, key = 0, nil
+    for k, gd in pairs(guilds) do
+        local m = type(gd) == "table" and type(gd.members) == "table" and gd.members[name]
+        if type(m) == "table" then
+            local n = 0
+            for _ in pairs(m) do n = n + 1 end
+            if n > best then best, key = n, k end
+        end
+    end
+    return key
+end
+
+-- { name, guild (data key), class, level, seen, pts, n, me }, this character first, then
+-- by points. Hidden characters are left out (except this one).
+function OA.MyCharacters()
+    local list = {}
+    if not OA.db or type(OA.db.chars) ~= "table" then return list end
+    local me = OA.Me()
+    for name, c in pairs(OA.db.chars) do
+        if type(name) == "string" and type(c) == "table" and (not c.hidden or name == me) then
+            local gkey = CharGuild(name, c)
+            local gd = gkey and OA.db.guilds[gkey]
+            local class = c.class or (gd and type(gd.classes) == "table" and gd.classes[name]) or nil
+            local pts, n = 0, 0
+            if gkey then pts, n = OA.StatsIn(gkey, name) end
+            list[#list + 1] = {
+                name = name, guild = gkey, class = class, level = c.level, seen = c.seen,
+                pts = pts, n = n, me = name == me, hidden = c.hidden,
+            }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.me ~= b.me then return a.me end
+        if a.pts ~= b.pts then return a.pts > b.pts end
+        return a.name < b.name
+    end)
+    return list
+end
+
+-- Takes a character off the Characters page (a deleted one, say) until it logs in again.
+function OA.HideCharacter(name)
+    local c = OA.db and OA.db.chars[name]
+    if type(c) == "table" and name ~= OA.Me() then c.hidden = true end
+end
+
+-- The guild name of a data key ("Guild - Faction" -> "Guild").
+function OA.GuildLabel(gkey)
+    if type(gkey) ~= "string" then return nil end
+    return gkey:match("^(.-) %- %a+$") or gkey
+end
+
 local function SortFeed(a, b)
     if a.t ~= b.t then return a.t > b.t end
     if a.name ~= b.name then return a.name < b.name end
@@ -476,10 +612,9 @@ function OA.FeedNewest()
 end
 
 -- One member's earned achievements, newest first.
-function OA.RecentFor(name, limit)
+function OA.RecentFor(name, limit, gkey)
     local list = {}
-    local gd = OA.GuildData()
-    local m = gd and gd.members[name]
+    local m = OA.RecordsIn(gkey, name)
     if not m then return list end
     for id, rec in pairs(m) do
         if OA.byId[id] and rec.t then
@@ -573,8 +708,13 @@ local function MoveMember(gd, from, to)
     end
     -- My own character data (days, tracked, counters) follows me too.
     local chars = OA.db and OA.db.chars
-    if to == OA.Me() and chars and chars[from] and not chars[to] then
-        chars[to] = chars[from]
+    -- (By now this login has usually made a fresh entry for the new name: merge into it.)
+    if to == OA.Me() and chars and type(chars[from]) == "table" then
+        if type(chars[to]) == "table" then
+            OA.MergeCharData(chars[to], chars[from])
+        else
+            chars[to] = chars[from]
+        end
         chars[from] = nil
     end
     OA.recVersion = OA.recVersion + 1
@@ -1009,7 +1149,8 @@ end
 -- no trace of (a boss kill seen live, a guild group, a chat phrase) are taken on trust.
 -- Kinds counted in my own saved data (gone when it was wiped, which is when a restore
 -- happens), so the game can't confirm them.
-local SAVED_KINDS = { days = true, counter = true, goldin = true, goldout = true }
+-- Pets too: the ones in the bank are only known from saved data until it's opened again.
+local SAVED_KINDS = { days = true, counter = true, goldin = true, goldout = true, pets = true }
 local function Plausible(id)
     local def = OA.byId[id]
     if not def then return true end -- a Legacy id not loaded yet: MergeRecord decides
@@ -1309,9 +1450,93 @@ function OA.MountCount()
     local n = OA.Stat(STAT_MOUNTS)
     return n > 0 and n or Memo("cm", Companions, "MOUNT")
 end
+-- Vanity pets the classic way: summoned from items kept in bags (or the bank), not learned.
+-- Each kind counts once, however many copies. Item class 15 (Miscellaneous), subclass 2
+-- (Companion Pets).
+local PET_CLASS, PET_SUBCLASS = 15, 2
+local function BagSlots(bag)
+    local f = (C_Container and C_Container.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+    if not f then return 0 end
+    local ok, n = pcall(f, bag)
+    return ok and tonumber(n) or 0
+end
+local function BagItem(bag, slot)
+    local f = (C_Container and C_Container.GetContainerItemID) or rawget(_G, "GetContainerItemID")
+    if not f then return nil end
+    local ok, id = pcall(f, bag, slot)
+    return ok and tonumber(id) or nil
+end
+local petItem = {} -- itemID -> true/false, so each item is only looked up once
+local function IsPetItem(id)
+    local known = petItem[id]
+    if known ~= nil then return known end
+    if not GetItemInfoInstant then return false end
+    local ok, _, _, _, _, _, classID, subclassID = pcall(GetItemInfoInstant, id)
+    if not ok or classID == nil then return false end -- not cached yet: ask again later
+    known = classID == PET_CLASS and subclassID == PET_SUBCLASS
+    petItem[id] = known
+    return known
+end
+local function ScanPets(first, last, into, extra)
+    for bag = first, last do
+        for slot = 1, BagSlots(bag) do
+            local id = BagItem(bag, slot)
+            if id and IsPetItem(id) then into[id] = true end
+        end
+    end
+    if extra then
+        for slot = 1, BagSlots(extra) do
+            local id = BagItem(extra, slot)
+            if id and IsPetItem(id) then into[id] = true end
+        end
+    end
+    return into
+end
+local function NumBags() return tonumber(rawget(_G, "NUM_BAG_SLOTS")) or 4 end
+
+-- The bank can only be read while it's open: what was there is remembered per character.
+function OA.ScanBankPets()
+    local bags = NumBags()
+    local banks = tonumber(rawget(_G, "NUM_BANKBAGSLOTS")) or 6
+    local found = ScanPets(bags + 1, bags + banks, {}, tonumber(rawget(_G, "BANK_CONTAINER")) or -1)
+    OA.CharData().bankPets = found
+end
+
+-- Different kinds of pet items in bags (and in the bank when it was last open).
+local function PetItems()
+    local all = ScanPets(0, NumBags(), {})
+    local inBags = 0
+    for _ in pairs(all) do inBags = inBags + 1 end
+    local bank = OA.CharData().bankPets
+    if type(bank) == "table" then
+        for id in pairs(bank) do all[id] = true end
+    end
+    local n = 0
+    for _ in pairs(all) do n = n + 1 end
+    return { n, inBags }
+end
+
+local function JournalPets()
+    local j = rawget(_G, "C_PetJournal")
+    if type(j) ~= "table" or not j.GetNumPets then return 0 end
+    local ok, _, owned = pcall(j.GetNumPets)
+    return ok and tonumber(owned) or 0
+end
+
+-- Every way the client might know about pets: whichever counts the most.
+function OA.PetSources()
+    local pi = Memo("pi", PetItems)
+    local items, inBags = pi[1], pi[2]
+    return {
+        stat = OA.Stat(STAT_PETS),
+        companions = Memo("cp", Companions, "CRITTER"),
+        journal = Memo("pj", JournalPets),
+        items = items, inBags = inBags,
+    }
+end
 function OA.PetCount()
-    local n = OA.Stat(STAT_PETS)
-    return n > 0 and n or Memo("cp", Companions, "CRITTER")
+    local s = OA.PetSources()
+    return math.max(s.stat, s.companions, s.journal, s.items)
 end
 
 -------------------------------------------------------------------------------
@@ -1629,6 +1854,7 @@ local function Start(tries)
     end
     started = true
     startedFor = OA.GuildKey()
+    OA.NoteCharacter()
     CleanRecords()
     if OA.InitUnitTooltip then pcall(OA.InitUnitTooltip) end
     MigrateNames()
@@ -1667,6 +1893,31 @@ local function QueueCheck()
 end
 OA.QueueCheck = QueueCheck
 
+-- Pet items: the bank is readable only while open. lastPets only ever goes up: a check is
+-- only worth running when a new kind of pet appears (looting fires bag events constantly).
+local bankOpen, lastPets, petScanPending = false, 0, false
+local function PetScan()
+    petScanPending = false
+    if not started then return end
+    if OA.IsEarnedRec(OA.GetRecord(OA.Me(), "pet100")) then return end -- nothing left to count
+    local firstBank = false
+    if bankOpen then
+        firstBank = OA.CharData().bankPets == nil
+        OA.ScanBankPets()
+    end
+    memo.pi = nil -- the bags just changed: count again
+    local n = OA.PetCount()
+    if firstBank then
+        -- Pets kept in the bank since before the addon knew about them: unlock quietly,
+        -- like everything else from before installing.
+        lastPets = math.max(lastPets, n)
+        OA.CheckAll(true)
+    elseif n > lastPets then
+        lastPets = n
+        QueueCheck()
+    end
+end
+
 local ev = CreateFrame("Frame")
 for _, e in ipairs({
     "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_GUILD_UPDATE", "GUILD_ROSTER_UPDATE", "CHAT_MSG_ADDON",
@@ -1677,6 +1928,7 @@ for _, e in ipairs({
     "TAXIMAP_CLOSED", "PLAYER_ENTERING_WORLD", "PLAYER_PVP_KILLS_CHANGED", "UPDATE_FACTION",
     "DUEL_FINISHED", "UPDATE_BATTLEFIELD_STATUS",
     "UNIT_SPELLCAST_SUCCEEDED", -- counted spells (Snowball...)
+    "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", -- pet items
 }) do
     pcall(ev.RegisterEvent, ev, e) -- not every client has every event
 end
@@ -1687,7 +1939,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
             C_ChatInfo.RegisterAddonMessagePrefix(OA.PREFIX)
         end
     elseif event == "PLAYER_LOGIN" then
-        C_Timer.After(5, Start)
+        C_Timer.After(5, function()
+            Start()
+            if not started then OA.NoteCharacter() end -- guildless too, for the Characters page
+        end)
     elseif event == "PLAYER_GUILD_UPDATE" then
         -- The game can say "not in a guild" for a moment (loading screens, guild changes), so
         -- only act once it has said the same thing for a few seconds.
@@ -1718,6 +1973,16 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if started and unit == "player" and OA.SPELL_COUNTERS and OA.SPELL_COUNTERS[spellID] then
             OA.CountSpell(spellID)
         end
+    elseif event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then
+        if event == "BANKFRAME_OPENED" then bankOpen = true end
+        -- Sorting the bank fires one event per slot: count once, a moment after the last.
+        if started and not petScanPending then
+            petScanPending = true
+            C_Timer.After(0.3, PetScan)
+        end
+    elseif event == "BANKFRAME_CLOSED" then
+        if started and bankOpen then PetScan() end -- the bank can't be read once it's shut
+        bankOpen = false
     elseif event == "CHAT_MSG_GUILD" then
         if not started then return end
         -- My own line? Compare GUIDs (the 12th argument); names can be spelled differently.
@@ -1732,6 +1997,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if mine then OA.CheckChat(msg) end
     else
         if event == "PLAYER_MONEY" and started then OA.TrackMoney() end
+        if event == "PLAYER_LEVEL_UP" and started then OA.NoteCharacter((...)) end
         QueueCheck()
     end
 end)
@@ -1845,6 +2111,10 @@ function OA.Verify()
     else
         print("  Legacy challenges not loaded yet: try again in a minute.")
     end
+    local p = OA.PetSources()
+    print(("  Pets: statistic %d, companions %d, journal %d, pet items %d (%d in bags%s)."):format(
+        p.stat, p.companions, p.journal, p.items, p.inBags,
+        OA.CharData().bankPets == nil and "; open the bank once to add the bank's" or ", the rest in the bank"))
     print("  Please send this to the addon's author (screenshot or copy).")
 end
 

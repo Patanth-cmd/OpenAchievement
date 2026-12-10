@@ -25,6 +25,8 @@ guildmates see what you've earned, live, in a guild feed and on a leaderboard.
 **Made for guilds**
 - **Guild Feed**: an IRC-style chat window of everyone's unlocks.
 - **Leaderboard**: click a name to see their achievements.
+- **Characters**: all your characters on this account and what each has earned, even alts in
+  another guild.
 - **Recruitment**: invites are logged automatically when the person joins, with achievements for
   recruiters.
 - **This Week in the Guild**: a weekly guild goal everyone works towards.
@@ -39,7 +41,7 @@ guildmates see what you've earned, live, in a guild feed and on a leaderboard.
   the matching category, so nothing is counted twice.
 
 **Clean and light**
-- A clean dark window you can scale from 70% to 140% by dragging its corner.
+- A clean dark window you can drag to any size, and scale from 70% to 140% (Shift+drag or the options).
 - On-screen tracker for up to 5 achievements, unlock pop-ups, search and filters.
 - Minimap button, AddOns menu entry, Titan Panel / data-broker launcher, and an options panel.
 - Optional screenshot on every new achievement, and `/oa report` to show off in chat.
@@ -52,7 +54,7 @@ guildmates see what you've earned, live, in a guild feed and on a leaderboard.
 ## Commands
 `/oa`: open the window · `/oa feed`: guild feed · `/oa recruit` · `/oa list` · `/oa debug` ·
 `/oa options` · `/oa report` · `/oa version` · `/oa announce` · `/oa toast` · `/oa screenshot` ·
-`/oa minimap` · `/oa sync`
+`/oa minimap` · `/oa sync` · `/oa quests` · `/oa verify`
 
 ## Note
 Everyone in the guild who wants to take part needs the addon. After installing, fully restart WoW

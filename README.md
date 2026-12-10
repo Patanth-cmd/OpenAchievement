@@ -41,6 +41,8 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
 - **Progress you already have counts.** Levels, gold, kills, quests and explored areas from before you
   installed are picked up, but unlock quietly, so they don't flood the guild feed.
 - **Guild Feed** (an IRC-style chat window), **Leaderboard**, **Statistics** and **Recruitment** pages.
+- **Characters**: every character on your account, with what each has earned (even alts in another
+  guild). Read from your own saved data, so an alt only needs to have logged in once.
 - **Guild extras**: a weekly guild goal, "Almost There" (your closest achievements), who in the guild
   still needs a raid or attunement, what you have in common with a guildmate, titles by points, and
   guildmates' points in their unit tooltips.
@@ -68,6 +70,8 @@ characters keep their achievements; a renamed guild starts fresh (its data is fi
 | `/oa report [channel]` | Post your points and latest achievement (guild by default) |
 | `/oa version` | Your version, and how many guildmates have the addon |
 | `/oa quests` | List the attunement and holiday quest ids with their names |
+| `/oa verify` | Check every game id the addon uses, in the game (for bug reports) |
+| `/oa unrecruit <name>` | (Officers) remove a recruit from the log |
 | `/oa announce` / `toast` / `screenshot` / `minimap` | Toggle guild announcements, pop-ups, screenshots, the minimap button |
 | `/oa sync` | Ask online guildmates for their achievements |
 

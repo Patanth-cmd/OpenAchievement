@@ -76,7 +76,13 @@ render = rt.eval(r"""function(PK)
   local GD = { members = {}, recruits = {}, feed = {}, classes = {} }
   PK.GuildData = function() return GD end
   PK.Me = function() return "Tester Smith" end
-  PK.db = { settings = {}, chars = {} }
+  PK.db = { settings = {}, chars = {}, guilds = {} }
+  -- An alt in another guild, and one not seen since before the Characters page.
+  PK.db.guilds["Other Guild - Horde"] = { members = { ["Alt Smith"] = { lvl10 = { t = 1764990000 } } }, classes = {} }
+  PK.db.chars["Alt Smith"] = { class = "MAGE", level = 12, guild = "Other Guild - Horde" }
+  PK.db.chars["Old Smith"] = {}
+  PK.db.chars["Tester Smith"] = {}
+  PK.GuildKey = function() return "Test Guild - Alliance" end
   PK.CharData = function() return { } end
   PK.Progress = function(def) return 1, 3 end
   GD.members["Tester Smith"] = { lvl10 = { t = 1764990000 }, cook300 = { t = 1764990000 } }
@@ -96,12 +102,24 @@ render = rt.eval(r"""function(PK)
     if not ok then errs[#errs + 1] = label .. ": " .. tostring(e) end
   end
   try("open", function() PK.ToggleUI() end)
-  local keys = { "summary", "board", "stats", "recruitment", "legacy" }
+  local keys = { "summary", "chars", "board", "stats", "recruitment", "legacy" }
   for _, cat in ipairs({ "Leveling", "Feats", "Holidays", "Raids" }) do keys[#keys + 1] = "cat:" .. cat end
   for _, k in ipairs(keys) do try(k, function() PK.OpenTo(k) end) end
   try("tooltip", function() PK.AchTooltip(STUB(), PK.byId.onyxia, nil) end)
   try("tooltip other", function() PK.AchTooltip(STUB(), PK.byId.lvl10, GD.members["Al Jones"].lvl10) end)
   try("other member", function() PK.ViewMember("Al Jones") end)
+  try("characters", function()
+    local list = PK.MyCharacters()
+    assert(#list == 3 and list[1].me, "my characters first")
+    local alt
+    for _, e in ipairs(list) do if e.name == "Alt Smith" then alt = e end end
+    assert(alt and alt.n == 1 and alt.guild == "Other Guild - Horde", "alt's records from its own guild")
+    assert(PK.GuildLabel(alt.guild) == "Other Guild", "guild label")
+    PK.HideCharacter("Old Smith")
+    assert(#PK.MyCharacters() == 2, "hidden character left out")
+    PK.HideCharacter("Tester Smith")
+    assert(#PK.MyCharacters() == 2, "can't hide myself")
+  end)
   try("options", function() PK.OpenOptions() end)
   try("verify", function() PK.Verify() end)
   try("drop check", function() PK.DropWrongRecords() end)

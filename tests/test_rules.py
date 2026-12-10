@@ -325,6 +325,7 @@ prog = lua(r'''function(OA, id)
   return tostring(cur) .. "/" .. tostring(goal)
 end''')
 lua(r'''function(OA)
+  REAL_STAT = OA.Stat
   DEATHS, LEVEL, DONE = 3, 20, {}
   OA.Stat = function(s) if s == 60 then return DEATHS end return 0 end
   UnitLevel = function() return LEVEL end
@@ -647,6 +648,54 @@ wc = lua(r"""function(OA)
   return a .. "," .. b
 end""")(OA)
 check(f"weekly goal is worked out again when a record changes ({wc})", wc == "0,1")
+
+pc = lua(r"""function(OA)
+  -- 23 kinds of pet item (one twice) in the bags, a few more in the bank; the statistic says 3.
+  local saved = { C_Container, GetItemInfoInstant, GetStatistic, GetNumCompanions, C_PetJournal }
+  local stubStat = OA.Stat
+  OA.Stat = REAL_STAT -- an earlier test stubs it
+  local BAGS = { [0] = {}, [1] = {}, [-1] = { 9001, 9002 } }
+  for i = 1, 23 do BAGS[i <= 12 and 0 or 1][#BAGS[i <= 12 and 0 or 1] + 1] = 8000 + i end
+  BAGS[1][#BAGS[1] + 1] = 8001 -- a second copy of a kind already counted
+  BAGS[1][#BAGS[1] + 1] = 5000 -- not a pet
+  C_Container = {
+    GetContainerNumSlots = function(b) return BAGS[b] and #BAGS[b] or 0 end,
+    GetContainerItemID = function(b, s) return BAGS[b] and BAGS[b][s] end,
+  }
+  GetItemInfoInstant = function(id)
+    if id >= 8000 then return id, "Miscellaneous", "Companion Pets", "", 1, 15, 2 end
+    return id, "Trade Goods", "Other", "", 1, 7, 0
+  end
+  GetStatistic = function(id) if id == 338 then return "3" end return "--" end
+  GetNumCompanions = function() return 0 end
+  C_PetJournal = nil
+  local out = {}
+  CLOCK = CLOCK + 1
+  out[#out + 1] = OA.PetCount()
+  OA.ScanBankPets() -- the bank was opened
+  CLOCK = CLOCK + 1
+  out[#out + 1] = OA.PetCount()
+  local p = OA.PetSources()
+  out[#out + 1] = p.stat .. "/" .. p.inBags
+  OA.CharData().bankPets = nil
+  C_Container, GetItemInfoInstant, GetStatistic, GetNumCompanions, C_PetJournal = unpack(saved, 1, 5)
+  OA.Stat = stubStat
+  return table.concat(out, ",")
+end""")(OA)
+check(f"pets in bags (and bank) count once per kind, over a low statistic ({pc})", pc == "23,25,3/23")
+
+mc = lua(r"""function(OA)
+  -- A rename: this login already made a fresh entry for the new name before the move.
+  local dst = { days = { G = { n = 1, last = 5 } }, counters = { snow = 2 }, goldIn = 100, tracked = { "a" } }
+  local src = { days = { G = { n = 40, last = 4 }, H = { n = 3 } }, counters = { snow = 10, x = 1 },
+                goldIn = 5000, goldOut = 70, tracked = { "a", "b" }, bankPets = { [8001] = true },
+                class = "MAGE", level = 30 }
+  OA.MergeCharData(dst, src)
+  OA.MergeCharData(dst, { days = "bad", counters = { y = "bad" }, tracked = 5 }) -- junk is ignored
+  return table.concat({ dst.days.G.n, dst.days.H.n, dst.counters.snow, dst.counters.x, tostring(dst.counters.y),
+    dst.goldIn, dst.goldOut, #dst.tracked, tostring(dst.bankPets[8001]), dst.class, dst.level }, ",")
+end""")(OA)
+check(f"a renamed character's saved data is merged, not lost ({mc})", mc == "40,3,12,1,nil,5000,70,2,true,MAGE,30")
 
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
