@@ -384,6 +384,20 @@ incoming(OA, "R;Me Self"); incoming(OA, "R;Bob Smith;Me Self")
 runTimers()
 check(f"asked twice at once, my records go out once ({nM()} M, one dump is {single})", single > 0 and nM() == single)
 
+# ---------------------------------------------------------------- checking only what moved
+only = lua(r'''function(OA)
+  UnitFactionGroup = function() return "Horde" end
+  IsInGuild = function() return true end
+  GetGuildInfo = function() return "Test Guild" end
+  local real, seen = OA.Progress, {}
+  OA.Progress = function(def) seen[def.kind] = true return nil end
+  OA.CheckAll(true, OA.CHECK.rep)
+  OA.Progress = real
+  local s = {} for k in pairs(seen) do s[#s + 1] = k end table.sort(s) return table.concat(s, ",")
+end''')(OA)
+check(f"a reputation change checks only reputation (and meta) achievements ({only})",
+      only != "" and set(only.split(",")) <= {"repcount", "repall", "meta"})
+
 # ---------------------------------------------------------------- new kinds
 prog = lua(r'''function(OA, id)
   local cur, goal = OA.Progress(OA.byId[id])

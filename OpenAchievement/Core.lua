@@ -1879,7 +1879,7 @@ function OA.CountSpell(spellID)
     local c = OA.CharData()
     c.counters = c.counters or {}
     c.counters[key] = (c.counters[key] or 0) + 1
-    if OA.QueueCheck then OA.QueueCheck() end
+    if OA.QueueCheck then OA.QueueCheck(OA.CHECK.counter) end
 end
 
 OA.PROGRESS = progress -- other files add kinds (Zones.lua)
@@ -1925,8 +1925,9 @@ end
 -- toasted, in the feed). Anything already finished the first time its data is readable,
 -- like zone quests once Questie's list has loaded, Legacy challenges, or reputations after a
 -- loading screen, is progress from before: it unlocks quietly, the same as at login.
+-- only: a set of kinds to look at (meta always), or nil for every kind.
 local seenOpen = {}
-function OA.CheckAll(silent)
+function OA.CheckAll(silent, only)
     local gd = OA.GuildData()
     if not gd or not OA.Me() then return end
     TouchDay()
@@ -1944,7 +1945,8 @@ function OA.CheckAll(silent)
     end
     for pass = 1, 2 do
         for _, def in ipairs(OA.ACHIEVEMENTS) do
-            if (def.kind == "meta") == (pass == 2) and not mine[def.id] then
+            if (def.kind == "meta") == (pass == 2) and not mine[def.id]
+                and (not only or pass == 2 or only[def.kind]) then
                 local cur, goal = OA.Progress(def)
                 if cur and goal then
                     if cur >= goal then
@@ -2004,7 +2006,7 @@ local function OnEncounterEnd(encounterID, encounterName, _, _, success)
         end
     end
     -- The game updates its kill statistics a moment after the kill.
-    OA.QueueCheck()
+    OA.QueueCheck(OA.CHECK.kill)
 end
 
 -------------------------------------------------------------------------------
@@ -2045,17 +2047,62 @@ end
 -- the first of them, however many fire (looting fires PLAYER_MONEY over and over, and the
 -- game's achievement criteria update on nearly every kill), and never more often than every
 -- MIN_GAP seconds, so grinding doesn't run a full check every two seconds.
+-- The busiest events say which kinds of achievement they can move (OA.CHECK), so a fight
+-- re-reads the statistics but not the bags, reputations or zones. Anything else checks all.
+-- While fighting, the check waits until the fight is over.
+local function Kinds(...)
+    local t = {}
+    for i = 1, select("#", ...) do t[select(i, ...)] = true end
+    return t
+end
+OA.CHECK = {
+    gold    = Kinds("goldin", "goldout"),
+    rep     = Kinds("repcount", "repall"),
+    -- the game's achievement criteria: kill statistics and Legacy challenges
+    criteria = Kinds("stat", "boss", "bosscount", "survival", "mounts", "hk", "legacy"),
+    skill   = Kinds("skill", "legacy"),
+    pvp     = Kinds("hk", "stat"),
+    pets    = Kinds("pets"),
+    counter = Kinds("counter"),
+    recruits = Kinds("recruits"),
+    zones   = Kinds("zonecount", "zonequests", "zoneexplore", "explorecount", "lore", "explorer", "quest"),
+    kill    = Kinds("stat", "boss", "bosscount", "legacy", "guildgroup"),
+}
+local EVENT_KINDS = {
+    PLAYER_MONEY = OA.CHECK.gold,
+    UPDATE_FACTION = OA.CHECK.rep,
+    CHAT_MSG_SKILL = OA.CHECK.skill, SKILL_LINES_CHANGED = OA.CHECK.skill, TRADE_SKILL_SHOW = OA.CHECK.skill,
+    PLAYER_PVP_KILLS_CHANGED = OA.CHECK.pvp,
+}
+
 local checkPending, lastCheck = false, -1000
+local dirty, dirtyAll = {}, false
 local MIN_GAP = 8
-local function QueueCheck()
-    if not started or checkPending then return end
+local function InCombat()
+    return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
+end
+local function RunQueued()
+    if InCombat() then
+        C_Timer.After(3, RunQueued) -- ask again in a moment (cheap); no checks mid-fight
+        return
+    end
+    checkPending = false
+    lastCheck = GetTime()
+    local only = not dirtyAll and dirty or nil
+    dirty, dirtyAll = {}, false
+    OA.CheckAll(nil, only)
+end
+-- kinds: a set from OA.CHECK, or nil for "anything may have changed".
+local function QueueCheck(kinds)
+    if not started then return end
+    if type(kinds) == "table" then
+        for k in pairs(kinds) do dirty[k] = true end
+    else
+        dirtyAll = true
+    end
+    if checkPending then return end
     checkPending = true
-    local wait = math.max(2, lastCheck + MIN_GAP - GetTime())
-    C_Timer.After(wait, function()
-        checkPending = false
-        lastCheck = GetTime()
-        OA.CheckAll()
-    end)
+    C_Timer.After(math.max(2, lastCheck + MIN_GAP - GetTime()), RunQueued)
 end
 OA.QueueCheck = QueueCheck
 
@@ -2080,7 +2127,7 @@ local function PetScan()
         OA.CheckAll(true)
     elseif n > lastPets then
         lastPets = n
-        QueueCheck()
+        QueueCheck(OA.CHECK.pets)
     end
 end
 
@@ -2164,7 +2211,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     else
         if event == "PLAYER_MONEY" and started then OA.TrackMoney() end
         if event == "PLAYER_LEVEL_UP" and started then OA.NoteCharacter((...)) end
-        QueueCheck()
+        QueueCheck(EVENT_KINDS[event])
     end
 end)
 

@@ -9,6 +9,9 @@
   their achievements, and only the ones that differ from what you already have are sent.
   In a big guild one login used to set off hundreds of messages. Older versions still get
   everything as before.
+- Smoother while fighting and grinding: achievement checks wait until the fight is over, and
+  each kind of change only re-checks what it can affect (looting gold no longer re-reads your
+  bags, reputations and zones).
 - Lighter on incoming messages and roster updates: names, the realm and the guild are no
   longer worked out again for every message and every record.
 

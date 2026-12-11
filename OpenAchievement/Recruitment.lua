@@ -145,7 +145,7 @@ function OA.ReceiveRecruits(sender, parts, stage)
         OA.RequestRoster()
         C_Timer.After(30, function() OA.ReceiveRecruits(sender, later, "again") end)
     end
-    if changed and OA.QueueCheck then OA.QueueCheck() end
+    if changed and OA.QueueCheck then OA.QueueCheck(OA.CHECK.recruits) end
 end
 
 -------------------------------------------------------------------------------
@@ -186,7 +186,7 @@ function OA.LogRecruit(recruit, recruiter)
     OA.MergeRecruit(recruit, e)
     SendEntries({ { recruit, e } })
     OA.Print(("Logged %s as recruited by %s."):format(OA.ShortName(recruit), OA.ShortName(recruiter)))
-    if OA.QueueCheck then OA.QueueCheck() end
+    if OA.QueueCheck then OA.QueueCheck(OA.CHECK.recruits) end
 end
 
 -- "Bob Smith"  or  "Bob Smith, Alice Jones" (recruit, recruiter). Names can have surnames,

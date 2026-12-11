@@ -117,7 +117,7 @@ local function Pump()
     if moved then
         -- Something moved: look at the achievements again (debounced), and redraw.
         moved = false
-        if OA.QueueCheck then OA.QueueCheck() end
+        if OA.QueueCheck then OA.QueueCheck(OA.CHECK.zones) end
         if OA.FireUpdate then OA.FireUpdate() end
     end
 end
@@ -262,7 +262,7 @@ local function CurrentZoneChanged()
     if map then cache[map] = nil end
     -- Whatever was unknown may be known now (Questie finished loading, a box was ticked).
     wipe(retry.quests); wipe(retry.areas)
-    if OA.QueueCheck then OA.QueueCheck() end
+    if OA.QueueCheck then OA.QueueCheck(OA.CHECK.zones) end
 end
 
 local ev = CreateFrame("Frame")

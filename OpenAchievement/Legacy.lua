@@ -496,5 +496,6 @@ ev:SetScript("OnEvent", function(_, event, achId)
         statusNow = true
         if type(achId) == "number" then live[achId] = true end
     end
-    if added and OA.QueueCheck then OA.QueueCheck() end
+    -- Earned challenges: anything may follow; criteria updates: statistics and Legacy only.
+    if added and OA.QueueCheck then OA.QueueCheck(event == "CRITERIA_UPDATE" and OA.CHECK.criteria or nil) end
 end)
