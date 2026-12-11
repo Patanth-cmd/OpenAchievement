@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.4 (unreleased)
+## 0.1.4 (2026-12-10)
 - **Sharing to guild chat works again.** The game only lets addons post there from a click, so
   the unlock pop-up now has a **Share** button (available while the pop-up is showing).
 - **Dungeons moved to the Legacy page.** The game can't tell which character ran a dungeon, so

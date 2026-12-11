@@ -18,6 +18,10 @@ and a leaderboard.
   <img src="branding/screenshots/3-collections.png" alt="Collections category" width="49%">
   <img src="branding/screenshots/4-professions.png" alt="Professions category" width="49%">
 </p>
+<p align="center">
+  <img src="branding/screenshots/5-legacy.png" alt="Legacy page" width="49%">
+  <img src="branding/screenshots/6-unlock.png" alt="Unlock pop-up with its Share button" width="49%">
+</p>
 
 ## Install
 1. Download the latest release (or this repository) and copy the `OpenAchievement` folder (the one
