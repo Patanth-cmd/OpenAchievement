@@ -1,28 +1,19 @@
 # Changelog
 
 ## 0.1.4 (unreleased)
-- Dungeons are no longer a category of achievements: the game counts dungeon Legacy challenges
-  for your whole account and can't say which character ran them, so alts were still credited
-  with dungeons they never did. The dungeon challenges are now on the Legacy page with the
-  game's own account-wide completion, like the raid challenges. Dungeon achievements already
-  earned are removed (and no longer count towards points or the leaderboard).
-- The side list's "Challenges" page is now called "Legacy".
-- Fixed: a tracked profession challenge was dropped from the tracker at login, before the
-  game's Legacy data had loaded.
-- Fixed: after visiting the Characters page, rows on the Recruitment page acted like character
-  rows (wrong tooltip, right-click hid a character, clicking opened the wrong guild's data).
-- Fixed: closing the window while Shift+dragging its corner left the scale following the mouse.
-- Clicking a page in the side list now ends a search instead of still showing the results.
-- Much less guild addon traffic at login: guildmates on 0.1.4 answer with a short summary of
-  their achievements, and only the ones that differ from what you already have are sent.
-  In a big guild one login used to set off hundreds of messages. Older versions still get
-  everything as before.
-- Smoother while fighting and grinding: achievement checks wait until the fight is over, and
-  each kind of change only re-checks what it can affect (looting gold no longer re-reads your
-  bags, reputations and zones).
-- Lighter on incoming messages and roster updates: names, the realm and the guild are no
-  longer worked out again for every message and every record.
-
+- **Sharing to guild chat works again.** The game only lets addons post there from a click, so
+  the unlock pop-up now has a **Share** button (available while the pop-up is showing).
+- **Dungeons moved to the Legacy page.** The game can't tell which character ran a dungeon, so
+  alts were credited with their main's runs. Dungeon achievements already earned are removed
+  and no longer count towards points. Guildmates still on 0.1.3 will show different totals
+  until they update.
+- The "Challenges" page is now called **Legacy**, and its groups open and close (all closed at
+  first, with "Expand all").
+- Much less guild traffic at login, and smoother play: checks wait until a fight is over and
+  only look at what changed.
+- Fixes: Recruitment rows acting like Characters rows; tracked profession challenges dropped
+  at login; the scale sticking to the mouse after closing mid-drag; a search staying on after
+  picking a page.
 ## 0.1.3 (2026-12-10)
 - Fixed: pet achievements didn't count vanity pets kept as items. Pet items in your bags now
   count (each kind once), and so do the ones in your bank once you've opened it. `/oa verify`

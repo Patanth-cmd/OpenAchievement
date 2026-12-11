@@ -105,6 +105,20 @@ render = rt.eval(r"""function(PK)
   local keys = { "summary", "chars", "board", "stats", "recruitment", "legacy" }
   for _, cat in ipairs({ "Leveling", "Feats", "Holidays", "Raids" }) do keys[#keys + 1] = "cat:" .. cat end
   for _, k in ipairs(keys) do try(k, function() PK.OpenTo(k) end) end
+  -- The Legacy page with some groups (collapsible headings), one of ours (Professions).
+  local realOverview = PK.LegacyOverview
+  PK.LegacyOverview = function()
+    local function E(id, done) return { id = id, name = "Ch" .. id, desc = "", icon = 134400, points = 10,
+      completed = done, critTotal = 2, critDone = done and 2 or 0 } end
+    return { earned = 20, total = 60, done = 2, count = 6, order = { "Dungeons", "Raids", "Tradeskills" },
+      groups = {
+        Dungeons = { name = "Dungeons", earned = 10, total = 30, list = { E(1, true), E(2, false), E(3, false) } },
+        Raids = { name = "Raids", earned = 0, total = 10, list = { E(4, false) } },
+        Tradeskills = { name = "Tradeskills", earned = 10, total = 20, category = "Professions", list = { E(5, true), E(6, false) } },
+      } }
+  end
+  try("legacy groups", function() PK.OpenTo("legacy") end)
+  PK.LegacyOverview = realOverview
   try("tooltip", function() PK.AchTooltip(STUB(), PK.byId.onyxia, nil) end)
   try("tooltip other", function() PK.AchTooltip(STUB(), PK.byId.lvl10, GD.members["Al Jones"].lvl10) end)
   try("other member", function() PK.ViewMember("Al Jones") end)

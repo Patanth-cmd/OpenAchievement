@@ -5,7 +5,7 @@ local _, OA = ...
 -- Every option is also a slash command; this is the same settings with checkboxes.
 -------------------------------------------------------------------------------
 local OPTIONS = {
-    { key = "announce",    label = "Announce my achievements in guild chat" },
+    { key = "announce",    label = "Offer to share my achievements in guild chat (one click)" },
     { key = "toast",       label = "Show a pop-up when I earn an achievement" },
     { key = "screenshot",  label = "Take a screenshot when I earn an achievement" },
     { key = "unitTooltip", label = "Show guildmates' points and titles in their tooltips", default = true },

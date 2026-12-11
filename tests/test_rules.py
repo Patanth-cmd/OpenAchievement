@@ -400,6 +400,63 @@ incoming(OA, "R;Me Self"); incoming(OA, "R;Bob Smith;Me Self")
 runTimers()
 check(f"asked twice at once, my records go out once ({nM()} M, one dump is {single})", single > 0 and nM() == single)
 
+# ---------------------------------------------------------------- sharing to guild chat
+share = lua(r'''function(OA)
+  local realDb, realToast, realChat, realPrint = OA.db, OA.ShowToast, C_ChatInfo, OA.Print
+  local posted, printed = {}, {}
+  OA.db = { settings = { announce = true, toast = true }, chars = {}, guilds = {} }
+  OA.ShowToast = function() end
+  OA.Print = function(s) printed[#printed + 1] = tostring(s) end
+  IsInGuild = function() return true end
+  C_ChatInfo = { SendChatMessage = function(m, ch) posted[#posted + 1] = ch .. ":" .. m end }
+  TIMERS = {}
+  OA.OnEarned("lvl10"); OA.OnEarned("lvl20")
+  ADVANCE(CLOCK + 5)
+  local afterTimer = #posted
+  local offered = OA.HasPendingShare()
+  OA.SharePending()
+  local first = posted[1] or ""
+  OA.SharePending() -- nothing left
+  local again = #posted
+  OA.OnEarned("lvl25")
+  ADVANCE(CLOCK + 5)
+  OA.ClearPendingShare() -- the pop-up has gone
+  OA.SharePending()
+  OA.db.settings.toast = false -- no pop-up: nothing is offered
+  OA.OnEarned("lvl30")
+  ADVANCE(CLOCK + 5)
+  local noPopup = tostring(OA.HasPendingShare())
+  OA.SharePending()
+  local expired = #posted
+  OA.db, OA.ShowToast, C_ChatInfo, OA.Print = realDb, realToast, realChat, realPrint
+  return afterTimer .. "|" .. tostring(offered) .. "|" .. again .. "|" .. expired .. noPopup .. "|" .. first
+end''')(OA)
+parts = share.split("|", 4)
+check(f"an unlock never posts to guild chat by itself, it waits for the Share button ({share[:40]})",
+      parts[0] == "0" and parts[1] == "true")
+check(f"one click shares everything waiting, in one message ({parts[4][:70]})",
+      parts[2] == "1" and parts[4].startswith("GUILD:I earned [OA: ") and " and [OA: " in parts[4])
+check(f"the offer goes with the pop-up, and there's none without one ({parts[3]})", parts[3] == "1false")
+testshare = lua(r'''function(OA)
+  local realDb, realToast, realChat, realPrint = OA.db, OA.ShowToast, C_ChatInfo, OA.Print
+  local posted = {}
+  OA.db = { settings = { announce = true, toast = false }, chars = {}, guilds = {} }
+  local toasted = false
+  OA.ShowToast = function() toasted = true end
+  OA.Print = function() end
+  C_ChatInfo = { SendChatMessage = function(m) posted[#posted + 1] = m end }
+  TIMERS = {}
+  local before = OA.GetRecord(OA.Me(), "lvl10") ~= nil
+  OA.OnEarned("lvl10", { test = true })
+  ADVANCE(CLOCK + 5)
+  OA.SharePending()
+  local after = OA.GetRecord(OA.Me(), "lvl10") ~= nil
+  OA.db, OA.ShowToast, C_ChatInfo, OA.Print = realDb, realToast, realChat, realPrint
+  return tostring(toasted) .. "|" .. tostring(before == after) .. "|" .. (posted[1] or "none")
+end''')(OA)
+check(f"a test unlock shows the pop-up even when turned off, records nothing, and says (test) ({testshare[:60]})",
+      testshare.startswith("true|true|(test) I earned [OA: "))
+
 # ---------------------------------------------------------------- checking only what moved
 only = lua(r'''function(OA)
   UnitFactionGroup = function() return "Horde" end

@@ -1403,10 +1403,33 @@ OA._OnAddonMessage = OnAddonMessage -- for tests
 -- Guild chat gets one line per burst: a quest turn-in that finishes a zone, a zone count and
 -- a quest total at once says so in a single message, not three.
 local announceQueue = {}
-local function FlushAnnounce()
-    local list = announceQueue
-    announceQueue = {}
-    if #list == 0 or not IsInGuild() then return end
+-- Posting to chat, through whichever function this client has. A failure is said in chat
+-- (with the game's own error text) instead of a Lua error, so a bug report can quote it.
+local function SendChat(msg, channel)
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or rawget(_G, "SendChatMessage")
+    if type(send) ~= "function" then
+        OA.Print("|cffff6060Couldn't post to chat: this client has no chat-sending function.|r")
+        return false
+    end
+    local ok, err = pcall(send, msg, channel)
+    if not ok then
+        OA.Print("|cffff6060Couldn't post to " .. tostring(channel):lower() .. " chat:|r " .. tostring(err))
+    end
+    return ok
+end
+OA.SendChat = SendChat
+
+-- The game only lets an addon post to guild chat during a click or key press (from a timer
+-- it's blocked: "Interface action failed because of an AddOn"). So an unlock doesn't post by
+-- itself: the message waits, and the pop-up's Share button posts it. The offer lasts as long
+-- as the pop-up is on screen (OA.ClearPendingShare when it goes).
+local SHARE_FOR = 900 -- waiting achievements are offered this long (seconds)
+local pendingShare, pendingAt = {}, -1000 -- achievements not shared yet, and when the last came
+-- Whether what's waiting came from /oa testunlock, a real unlock, or both. Only a share that's
+-- all test says "(test)".
+local shareHasTest, shareHasReal = false, false
+
+local function BuildAnnounce(list)
     local pts, links = 0, {}
     for i, def in ipairs(list) do
         pts = pts + def.points
@@ -1422,26 +1445,119 @@ local function FlushAnnounce()
     end
     local msg = ("I earned %s (+%d points)!"):format(text, pts)
     if #msg > 255 then msg = ("I earned %d achievements (+%d points)!"):format(#list, pts) end
-    SendChatMessage(msg, "GUILD")
+    return msg
+end
+
+-- Whether there's something waiting to be shared (the pop-up says "click to share").
+function OA.HasPendingShare()
+    if #announceQueue > 0 then return true end
+    return #pendingShare > 0 and GetTime() - pendingAt <= SHARE_FOR
+end
+
+-- The unlocks of the last moment join the waiting ones.
+local function FlushAnnounce()
+    local list = announceQueue
+    announceQueue = {}
+    if #list == 0 then return end
+    if GetTime() - pendingAt > SHARE_FOR then
+        wipe(pendingShare)
+        shareHasTest, shareHasReal = false, false
+    end
+    for _, it in ipairs(list) do
+        pendingShare[#pendingShare + 1] = it.def
+        if it.test then shareHasTest = true else shareHasReal = true end
+    end
+    pendingAt = GetTime()
+end
+
+-- The pop-up has gone: whatever wasn't shared isn't offered any more.
+function OA.ClearPendingShare()
+    wipe(announceQueue)
+    wipe(pendingShare)
+    shareHasTest, shareHasReal = false, false
+end
+
+-- Called from a click (the pop-up's Share button) or /oa share: posts the waiting achievements.
+function OA.SharePending()
+    FlushAnnounce()
+    if #pendingShare == 0 or GetTime() - pendingAt > SHARE_FOR then
+        wipe(pendingShare)
+        shareHasTest, shareHasReal = false, false
+        OA.Print("Nothing new to share.")
+        return false
+    end
+    if not IsInGuild() then return false end
+    local msg = BuildAnnounce(pendingShare)
+    if shareHasTest and not shareHasReal then msg = "(test) " .. msg end
+    wipe(pendingShare)
+    shareHasTest, shareHasReal = false, false
+    return SendChat(msg, "GUILD")
+end
+
+-- /oa testunlock [clean]: a pretend unlock of one of my achievements (an earned one, so nothing
+-- new is claimed), to try the pop-up and its Share button without earning anything. clean: the
+-- pop-up looks like a real one (for screenshots); the guild message still says it's a test.
+function OA.TestUnlock(clean)
+    local gd = OA.GuildData()
+    local mine = gd and OA.Me() and gd.members[OA.Me()] or {}
+    local pick
+    for _, def in ipairs(OA.ACHIEVEMENTS) do
+        if OA.IsEarnedRec(mine[def.id]) and not def.secret then pick = def break end
+    end
+    pick = pick or OA.byId.lvl10 or OA.ACHIEVEMENTS[1]
+    if not OA.db.settings.announce then
+        OA.Print("Sharing is turned off (/oa announce to turn it on): only the pop-up will show.")
+    end
+    OA.OnEarned(pick.id, { test = true, clean = clean })
+end
+
+-- /oa testshare [later]: posts a test line to guild chat through the same code as a real
+-- unlock. "now" runs from the key press of the command; "later" waits 1.5 s on a timer, as a
+-- real unlock does. If only "later" fails, the game refuses guild chat that isn't sent from a
+-- key press or click.
+function OA.TestShare(later)
+    if not IsInGuild() then
+        OA.Print("You're not in a guild.")
+        return
+    end
+    local def = OA.byId.lvl10 or OA.ACHIEVEMENTS[1]
+    local function Go(how)
+        local ok = SendChat(("OpenAchievement test (%s): %s"):format(how, OA.LinkText(def)), "GUILD")
+        OA.Print(("Test share (%s): %s"):format(how, ok and "sent without an error. Did it show in guild chat?"
+            or "failed (see above)."))
+    end
+    if later then
+        OA.Print("Test share: posting in 1.5 seconds, from a timer like a real unlock...")
+        C_Timer.After(1.5, function() Go("timer") end)
+    else
+        Go("key press")
+    end
 end
 
 local shotPending = false
+-- opts.test: /oa testunlock - everything an unlock does, but nothing is recorded, the pop-up
+-- shows even when turned off, and the guild message says it's a test.
 function OA.OnEarned(id, opts)
     local def = OA.byId[id]
     if not def or (opts and opts.silent) then return end
-    if OA.db.settings.toast and OA.ShowToast then OA.ShowToast(def) end
-    OA.Print(("Achievement earned: %s%s|r (+%d points)"):format(OA.COLOR, def.name, def.points))
+    local test = opts and opts.test or false
+    local popup = (OA.db.settings.toast or test) and OA.ShowToast
+    -- Queued for sharing first, so the pop-up shows its Share button. No pop-up, no offer:
+    -- sharing is only possible from it.
+    if popup and OA.db.settings.announce and IsInGuild() then
+        announceQueue[#announceQueue + 1] = { def = def, test = test }
+        if #announceQueue == 1 then C_Timer.After(1.5, FlushAnnounce) end
+    end
+    if popup then OA.ShowToast(def, (test and not opts.clean) and "TEST UNLOCK" or nil) end
+    OA.Print(("%s: %s%s|r (+%d points)"):format(test and "Test unlock (nothing is recorded)" or "Achievement earned",
+        OA.COLOR, def.name, def.points))
     -- A screenshot once the pop-up is on screen (off unless turned on in the options).
-    if OA.db.settings.screenshot and not shotPending then
+    if OA.db.settings.screenshot and not shotPending and not test then
         shotPending = true
         C_Timer.After(1.2, function()
             shotPending = false
             if Screenshot then pcall(Screenshot) end
         end)
-    end
-    if OA.db.settings.announce and IsInGuild() then
-        announceQueue[#announceQueue + 1] = def
-        if #announceQueue == 1 then C_Timer.After(1.5, FlushAnnounce) end
     end
 end
 
@@ -2153,6 +2269,7 @@ for _, e in ipairs({
     "TAXIMAP_CLOSED", "PLAYER_ENTERING_WORLD", "PLAYER_PVP_KILLS_CHANGED", "UPDATE_FACTION",
     "DUEL_FINISHED", "UPDATE_BATTLEFIELD_STATUS",
     "UNIT_SPELLCAST_SUCCEEDED", -- counted spells (Snowball...)
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", -- the game refusing something of ours
     "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", -- pet items
 }) do
     pcall(ev.RegisterEvent, ev, e) -- not every client has every event
@@ -2187,6 +2304,14 @@ ev:SetScript("OnEvent", function(_, event, ...)
             end
             if IsInGuild() then Start() end
         end)
+    elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        -- Not a Lua error (pcall can't catch it): the game refused a call of ours. Said in
+        -- chat, so a bug report can say which one.
+        local who, what = ...
+        if who == ADDON then
+            OA.Print(("|cffff6060The game blocked %s (%s).|r Please tell the addon's author."):format(
+                tostring(what), event == "ADDON_ACTION_FORBIDDEN" and "forbidden" or "blocked"))
+        end
     elseif event == "GUILD_ROSTER_UPDATE" then
         QueueRoster()
     elseif event == "CHAT_MSG_ADDON" then
@@ -2355,7 +2480,10 @@ local function Help()
     print("  /oa list - show every achievement and its id")
     print("  /oa debug - show what the addon reads for you (skills, collections, Legacy challenges)")
     print("  /oa verify - check the game ids the addon uses (for bug reports)")
-    print("  /oa announce - turn guild chat announcements on/off")
+    print("  /oa share - share your latest achievements in guild chat")
+    print("  /oa announce - turn the offer to share new achievements on/off")
+    print("  /oa testunlock [clean] - pretend to unlock an achievement (pop-up and Share button; nothing is recorded; clean: no TEST label on the pop-up)")
+    print("  /oa testshare [later] - post a test line to guild chat (later: from a timer, like an unlock)")
     print("  /oa toast - turn the pop-up on/off")
     print("  /oa minimap - hide/show the minimap button")
     print("  /oa sync - ask online guild members for their achievements")
@@ -2438,7 +2566,9 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
         end
     elseif cmd == "announce" then
         OA.db.settings.announce = not OA.db.settings.announce
-        OA.Print("Guild chat announcements " .. (OA.db.settings.announce and "on." or "off."))
+        OA.Print("Offer to share new achievements in guild chat: " .. (OA.db.settings.announce and "on." or "off."))
+    elseif cmd == "share" then
+        OA.SharePending()
     elseif cmd == "toast" then
         OA.db.settings.toast = not OA.db.settings.toast
         OA.Print("Achievement pop-ups " .. (OA.db.settings.toast and "on." or "off."))
@@ -2451,8 +2581,12 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
         elseif ch == "GUILD" and not IsInGuild() then
             OA.Print("You're not in a guild.")
         else
-            SendChatMessage(OA.ReportLine(), ch)
+            SendChat(OA.ReportLine(), ch)
         end
+    elseif cmd == "testunlock" then
+        OA.TestUnlock(rest:lower() == "clean")
+    elseif cmd == "testshare" then
+        OA.TestShare(rest:lower() == "later")
     elseif cmd == "options" or cmd == "config" then
         if OA.OpenOptions then OA.OpenOptions() end
     elseif cmd == "screenshot" then

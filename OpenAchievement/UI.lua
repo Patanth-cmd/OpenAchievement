@@ -862,6 +862,112 @@ local function FillTile(t, w, label, cur, goal, key)
 end
 
 -------------------------------------------------------------------------------
+-- Collapsible group headers (the Legacy page). Groups start collapsed; what's opened stays
+-- open until the next login.
+-------------------------------------------------------------------------------
+local GROUP_H = 50
+local openGroups = {} -- [group name] = true while expanded
+-- Looks like the rest of the window: the group's icon (like a card), a large title, and a
+-- progress bar (like a tile); the right side says where the points stand and what a click does.
+local AcquireGroupHeader = Pool(function()
+    local h = CreateFrame("Button", nil, content, "BackdropTemplate")
+    h:SetSize(CW, GROUP_H)
+    h.fullWidth = true
+    Panel(h, C.bgCard, 0.6)
+    h.edge = Tex(h, "ARTWORK", LB.r, LB.g, LB.b, 0.9)
+    h.edge:SetWidth(3)
+    h.edge:SetPoint("TOPLEFT", 1, -1)
+    h.edge:SetPoint("BOTTOMLEFT", 1, 1)
+
+    h.icon = h:CreateTexture(nil, "ARTWORK")
+    h.icon:SetSize(34, 34)
+    h.icon:SetPoint("LEFT", 12, 0)
+    h.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+    h.title = h:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    h.title:SetPoint("TOPLEFT", h.icon, "TOPRIGHT", 10, 0)
+    h.title:SetJustifyH("LEFT")
+    h.title:SetWordWrap(false)
+
+    h.bar = ProgressBar(h, 200, 10)
+    h.bar:SetPoint("BOTTOMLEFT", h.icon, "BOTTOMRIGHT", 10, 1)
+    h.bar.fill:SetColorTexture(LB.r, LB.g, LB.b, 0.75)
+    h.count = h:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    h.count:SetPoint("LEFT", h.bar, "RIGHT", 8, 0)
+
+    h.points = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    h.points:SetPoint("TOPRIGHT", -12, -9)
+    h.points:SetJustifyH("RIGHT")
+    h.points:SetTextColor(LB.r, LB.g, LB.b)
+    h.sign = h:CreateTexture(nil, "OVERLAY")
+    h.sign:SetSize(12, 12)
+    h.sign:SetPoint("BOTTOMRIGHT", -12, 9)
+    h.hint = h:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    h.hint:SetPoint("RIGHT", h.sign, "LEFT", -5, 0)
+    h.hint:SetJustifyH("RIGHT")
+
+    local hl = Tex(h, "HIGHLIGHT", LB.r, LB.g, LB.b, 0.08)
+    hl:SetAllPoints()
+    h:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(LB.r, LB.g, LB.b, 0.6) end)
+    h:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 0.6) end)
+    -- Narrow window: the bar gets shorter, then the hint text goes (the +/- stays).
+    function h:Fit(w)
+        local barW = math.max(40, math.min(260, w - 56 - 200))
+        self.bar:SetWidth(barW)
+        self.bar.w = barW
+        self.hint:SetShown(w >= 420)
+        self.title:SetWidth(math.max(60, w - 56 - 170))
+    end
+    h:SetScript("OnClick", function(self)
+        openGroups[self.group] = not openGroups[self.group] or nil
+        OA.UI_Refresh()
+    end)
+    return h
+end)
+
+-- Draws one group's header at y; returns the new y and whether the group is open.
+local function GroupHeader(name, icon, done, count, earned, total, y)
+    local h = AcquireGroupHeader()
+    h:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+    h.group = name
+    local open = openGroups[name] == true
+    local finished = count > 0 and done >= count
+    h.icon:SetTexture(icon or LEGACY_ICON)
+    h.icon:SetDesaturated(done == 0)
+    h.icon:SetAlpha(done == 0 and 0.6 or 1)
+    h.title:SetText(name)
+    Color(h.title, finished and C.textHeader or C.textLabel)
+    h.fitW = nil
+    h:Fit(CW)
+    h.bar:SetProgress(done, count, "")
+    h.count:SetText(done .. " / " .. count)
+    Color(h.count, C.textDesc)
+    h.points:SetText(("%d / %d Legacy Points"):format(earned, total))
+    h.sign:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
+    h.hint:SetText(open and "Click to collapse" or "Click to expand")
+    Color(h.hint, C.textMuted)
+    if finished then
+        h:SetBackdropColor(0.11, 0.14, 0.20, 1) -- like a completed Legacy card
+    else
+        h:SetBackdropColor(unpack(C.bgCard))
+    end
+    h:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 0.6)
+    return y + GROUP_H + 6, open
+end
+local AcquireExpandAll = Pool(function()
+    local b = Button(content, "Expand all", 96, 20, "secondary")
+    b:SetScript("OnClick", function(self)
+        if self.allOpen then
+            wipe(openGroups)
+        else
+            for _, name in ipairs(self.names or {}) do openGroups[name] = true end
+        end
+        OA.UI_Refresh()
+    end)
+    return b
+end)
+
+-------------------------------------------------------------------------------
 -- Leaderboard rows
 -------------------------------------------------------------------------------
 local BOARD_ROW_H, BOARD_TOP = 28, 20
@@ -1206,31 +1312,48 @@ local function DrawLegacy()
     t2:SetPoint("TOPLEFT", content, "TOPLEFT", half + 8, -y)
     y = y + 54
 
+    -- Each group is a header that opens and closes (all closed at first, so the page is one
+    -- screen of headings rather than a long scroll).
+    local names, allOpen = {}, true
+    for _, gname in ipairs(ov.order) do
+        names[#names + 1] = gname
+        if not openGroups[gname] then allOpen = false end
+    end
+    local toggle = AcquireExpandAll()
+    toggle:SetPoint("TOPRIGHT", content, "TOPLEFT", CW, -y)
+    toggle:SetText(allOpen and "Collapse all" or "Expand all")
+    toggle.names, toggle.allOpen = names, allOpen
+    Note("Click a heading to see its challenges.", 4, y + 4, C.textMuted)
+    y = y + 28
+
     for _, gname in ipairs(ov.order) do
         local g = ov.groups[gname]
-        local any = false
-        if g.category then
+        local done, shownHere, icon = 0, 0, nil
+        for _, e in ipairs(g.list) do
+            if e.completed then
+                done = done + 1
+                icon = icon or e.icon
+            end
+            if g.category or filterMode == "all" or (filterMode == "earned") == e.completed then
+                shownHere = shownHere + 1
+            end
+        end
+        -- With a filter on, a group with nothing to show is left out.
+        local open = false
+        if shownHere > 0 then
+            y, open = GroupHeader(gname, icon or (g.list[1] and g.list[1].icon), done, #g.list, g.earned, g.total, y)
+        end
+        if open and g.category then
             -- Already achievements of ours (Professions): one line pointing there
             -- instead of the same challenges a second time.
-            y = SectionHeader(gname, y + 10)
-            local n = Note(("%d / %d Legacy Points"):format(g.earned, g.total), CW - 4, y - 24, C.textDesc, true)
-            n:SetTextColor(LB.r, LB.g, LB.b)
-            local done = 0
-            for _, e in ipairs(g.list) do if e.completed then done = done + 1 end end
             local t = AcquireTile()
             FillTile(t, CW, "Shown as achievements in " .. g.category .. "  (click to open)", done, #g.list, "cat:" .. g.category)
             t.bar.fill:SetColorTexture(LB.r, LB.g, LB.b, 0.75)
             t:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
             y = y + 54
         end
-        for _, e in ipairs(g.category and {} or g.list) do
+        for _, e in ipairs((open and not g.category) and g.list or {}) do
             if filterMode == "all" or (filterMode == "earned") == e.completed then
-                if not any then
-                    y = SectionHeader(gname, y + 10)
-                    local n = Note(("%d / %d Legacy Points"):format(g.earned, g.total), CW - 4, y - 24, C.textDesc, true)
-                    n:SetTextColor(LB.r, LB.g, LB.b)
-                    any = true
-                end
                 if e.category then
                     -- Covered by a category of ours: a link to it instead of the same thing twice.
                     local t = AcquireTile()
@@ -1247,6 +1370,7 @@ local function DrawLegacy()
                 end
             end
         end
+        if open then y = y + 8 end -- a little space before the next heading
     end
     return y
 end
@@ -2663,8 +2787,20 @@ local TOAST_Y, TOAST_IN = -150, 0.25
 
 local function ShowNextToast()
     local item = table.remove(toastQueue, 1)
-    if not item then return end
+    if not item then
+        -- The last pop-up has gone: the offer to share goes with it.
+        if OA.ClearPendingShare then OA.ClearPendingShare() end
+        return
+    end
     local def = item.def
+    -- Something to share in guild chat: a Share button (the game only lets an addon post
+    -- there from a click).
+    local share = OA.db.settings.announce and IsInGuild() and OA.HasPendingShare and OA.HasPendingShare()
+    toast.share:SetShown(share and true or false)
+    toast.share:SetText("Share")
+    toast.share:EnableMouse(true)
+    toast.share:SetAlpha(1)
+    toast.name:SetPoint("RIGHT", toast, "RIGHT", share and -132 or -58, 0)
     if item.head then
         toast.head:SetText(GOLD_HEX .. item.head .. "|r")
         toast:SetBackdropBorderColor(1, 0.82, 0, 0.8)
@@ -2691,7 +2827,7 @@ end
 function OA.ShowToast(def, head)
     if not toast then
         toast = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-        toast:SetSize(320, 64)
+        toast:SetSize(360, 64)
         toast:SetPoint("TOP", 0, TOAST_Y)
         toast:SetFrameStrata("DIALOG")
         Panel(toast, { 0.09, 0.09, 0.12, 0.97 }, 0.8)
@@ -2699,6 +2835,12 @@ function OA.ShowToast(def, head)
         DropShadow(toast, 6)
         AccentLine(toast)
         toast:Hide()
+        -- Clicking the pop-up (not its Share button) just closes it.
+        toast:EnableMouse(true)
+        toast:SetScript("OnMouseUp", function(self)
+            self:Hide()
+            ShowNextToast()
+        end)
 
         toast.icon = toast:CreateTexture(nil, "ARTWORK")
         toast.icon:SetSize(42, 42)
@@ -2724,8 +2866,29 @@ function OA.ShowToast(def, head)
         toast.points:SetPoint("CENTER")
         toast.points:SetTextColor(A.r, A.g, A.b)
 
+        -- Posts the unlock (and any others shown in this run of pop-ups) to guild chat.
+        toast.share = Button(toast, "Share", 64, 22, "primary")
+        toast.share:SetPoint("RIGHT", pbox, "LEFT", -8, 0)
+        toast.share:Hide()
+        toast.share:SetScript("OnClick", function(self)
+            if OA.SharePending and OA.SharePending() then
+                self:SetText("Shared")
+                self:EnableMouse(false)
+                self:SetAlpha(0.6)
+            end
+        end)
+        toast.share:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine("Share in guild chat", 1, 1, 1)
+            GameTooltip:AddLine("Only while this pop-up is showing.", 0.6, 0.6, 0.65)
+            GameTooltip:Show()
+        end)
+        toast.share:HookScript("OnLeave", GameTooltip_Hide)
+
         toast:SetScript("OnUpdate", function(self, elapsed)
             self.elapsed = self.elapsed + elapsed
+            -- Stays while the mouse is on it (reaching for Share), then fades as usual.
+            if self.elapsed > 4 and self:IsMouseOver() then self.elapsed = 4 end
             if self.elapsed < TOAST_IN then
                 -- Fades in while sliding down into place (eased, so it settles softly).
                 local p = self.elapsed / TOAST_IN
