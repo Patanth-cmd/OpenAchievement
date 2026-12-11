@@ -470,13 +470,13 @@ local function FillFeed(smf, limit)
     -- did: times show as "Dec 08" once they're not today).
     local today = date("%Y%m%d")
     local sig = table.concat({ OA.recVersion or 0, OA.rosterVersion or 0, OA.achVersion or 0,
-        limit or 0, OA.GuildData() and 1 or 0, today }, ":")
+        limit or 0, OA.GuildKey() and 1 or 0, today }, ":")
     if smf.sig == sig then return end
     smf.sig = sig
-    if not OA.GuildData() then
+    if not OA.GuildKey() then
         smf:Clear()
         smf.keys = nil
-        smf:AddMessage(MUTED_HEX .. "-- join the guild to see the feed --|r")
+        smf:AddMessage(MUTED_HEX .. "-- join a guild to see its feed --|r")
         return
     end
     local list = OA.GetFeed(limit)
@@ -1022,7 +1022,7 @@ local AcquireRow, rowPool = Pool(function()
         end
         viewing = (self.member ~= OA.Me()) and self.member or nil
         local g = self.isChar and self.gkey or nil
-        if g == OA.GuildKey() then g = nil end
+        if g == OA.DataKey() then g = nil end
         altView = (viewing and g) and { name = viewing, gkey = g } or nil
         view = "summary"
         OA.UI_Refresh()
@@ -1141,7 +1141,7 @@ local function DrawSummary(name, isMe)
 
     local half = (CW - 8) / 2
     -- The guild's goal for the week (on everyone's summary, but not an alt's from another guild).
-    if OA.WeeklyGoal and OA.GuildData() and not ViewGkey(name) then
+    if OA.WeeklyGoal and OA.GuildKey() and not ViewGkey(name) then
         y = y + 12
         y = SectionHeader("This Week in the Guild", y)
         local cur, goal, top, topN, ends = OA.WeeklyGoal()
@@ -2426,7 +2426,7 @@ local function Refresh()
     f.search:SetShown(searchable)
     f.filter:SetShown(searchable and view ~= "summary" or searching)
     f.back:SetShown(not isMe and not guildPage and view ~= "legacy" and view ~= "stats" and view ~= "chars")
-    f.logBtn:SetShown(view == "recruit" and OA.GuildData() ~= nil)
+    f.logBtn:SetShown(view == "recruit" and OA.GuildKey() ~= nil)
     f.legacyBtn:SetShown(view == "legacy" and not searching and ToggleLegacySystemUI ~= nil)
     if f.legacyBtn:IsShown() then f.back:Hide() end
     scroll:SetShown(view ~= "feed")
@@ -2467,9 +2467,13 @@ local function Refresh()
         f.sub:SetText("Your characters on this account. Click one to see their achievements.")
         f.points:SetText((OA.StatsIn(nil, me)))
         h = DrawChars()
-    elseif not OA.GuildData() and (guildPage or not altView) then
+    elseif guildPage and not OA.GuildKey() then
+        -- No guild: personal achievements are still earned, only the guild's pages are empty.
         f.title:SetText("OpenAchievement")
-        f.sub:SetText("Join the guild to start earning achievements.")
+        f.sub:SetText("Join a guild to see its feed, leaderboard and recruits.")
+    elseif not OA.GuildData() and not altView then
+        f.title:SetText("OpenAchievement")
+        f.sub:SetText("Loading your achievements...")
     elseif view == "feed" then
         f.title:SetText("Guild Feed")
         f.sub:SetText("Every achievement the guild has earned, newest at the bottom.")
@@ -2493,7 +2497,8 @@ local function Refresh()
         h = DrawCategory(cat, name, isMe)
     else
         f.title:SetText(isMe and "Summary" or (OA.ShortName(name) .. "'s Achievements"))
-        local where = ViewGkey(name) and ("  (in %s)"):format(OA.GuildLabel(ViewGkey(name))) or ""
+        local where = ViewGkey(name) and ("  (%s)"):format(OA.GuildLabel(ViewGkey(name))
+            and "in " .. OA.GuildLabel(ViewGkey(name)) or "no guild") or ""
         f.sub:SetText(("%s earned %d of %d achievements.%s"):format(whose, n, #OA.ACHIEVEMENTS, where))
         h = DrawSummary(name, isMe)
     end

@@ -63,7 +63,9 @@ for name in files:
     if err:
         print(name, err); sys.exit(1)
 
-# A fake guild around the loaded addon.
+# A fake guild around the loaded addon (the real lookup is kept for the "no guild" tests).
+rt.execute("REAL_GUILDDATA = nil")
+rt.eval("function(OA) REAL_GUILDDATA = OA.GuildData end")(OA)
 setup = rt.eval(r'''function(OA)
   GD = { members = {}, recruits = {} }
   ROSTER = { ["Me Self"] = {}, ["Al Jones"] = {}, ["Bob Smith"] = {}, ["Olga Officer"] = {} }
@@ -848,6 +850,51 @@ mc = lua(r"""function(OA)
     dst.goldIn, dst.goldOut, #dst.tracked, tostring(dst.bankPets[8001]), dst.class, dst.level }, ",")
 end""")(OA)
 check(f"a renamed character's saved data is merged, not lost ({mc})", mc == "40,3,12,1,nil,5000,70,2,true,MAGE,30")
+
+# ---------------------------------------------------------------- no guild
+solo = lua(r"""function(OA)
+  local realGD, realDb, realToast, realPrint = OA.GuildData, OA.db, OA.ShowToast, OA.Print
+  local realIn, realInfo, realFaction = IsInGuild, GetGuildInfo, UnitFactionGroup
+  OA.GuildData = REAL_GUILDDATA
+  OA.db = { settings = { announce = true, toast = true }, chars = {}, guilds = {} }
+  OA.ShowToast = function() end
+  OA.Print = function() end
+  UnitFactionGroup = function() return "Horde" end
+  local out = {}
+  -- No guild: my records still have somewhere to go, and are earned live.
+  IsInGuild = function() return false end
+  GetGuildInfo = function() return nil end
+  CLOCK = CLOCK + 1
+  out[#out + 1] = tostring(OA.GuildKey()) .. "/" .. tostring(OA.DataKey())
+  OA.Award("lvl10")
+  local r = OA.GetRecord(OA.Me(), "lvl10")
+  out[#out + 1] = tostring(r ~= nil and not r.old)
+  out[#out + 1] = tostring(#OA.GetFeed(10))
+  out[#out + 1] = tostring(OA.GuildLabel(OA.SOLO_KEY))
+  -- In a guild whose name hasn't loaded yet: not "no guild", just not known.
+  IsInGuild = function() return true end
+  CLOCK = CLOCK + 1
+  out[#out + 1] = tostring(OA.DataKey())
+  -- Joined: what I earned meanwhile comes along, quietly.
+  GetGuildInfo = function() return "New Guild" end
+  CLOCK = CLOCK + 1
+  out[#out + 1] = tostring(OA.DataKey())
+  out[#out + 1] = tostring(OA.GetRecord(OA.Me(), "lvl10") == nil)
+  out[#out + 1] = tostring(OA.CarrySolo())
+  r = OA.GetRecord(OA.Me(), "lvl10")
+  out[#out + 1] = tostring(r and r.old)
+  out[#out + 1] = tostring(OA.db.guilds[OA.SOLO_KEY].members[OA.Me()].lvl10 ~= nil)
+  OA.GuildData, OA.db, OA.ShowToast, OA.Print = realGD, realDb, realToast, realPrint
+  IsInGuild, GetGuildInfo, UnitFactionGroup = realIn, realInfo, realFaction
+  CLOCK = CLOCK + 1
+  return table.concat(out, ",")
+end""")(OA)
+sp = solo.split(",")
+check(f"no guild: records go to the 'no guild' data ({solo})", sp[0] == "nil/#noguild")
+check(f"no guild: achievements are still earned live, with no guild feed ({solo})", sp[1:4] == ["true", "0", "nil"])
+check(f"a guild still loading isn't taken for 'no guild' ({solo})", sp[4] == "nil")
+check(f"joining a guild brings what was earned without one, quietly, and keeps the copy ({solo})",
+      sp[5:] == ["New Guild - Horde", "true", "1", "true", "true"])
 
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")

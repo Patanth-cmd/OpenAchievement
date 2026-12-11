@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5 (unreleased)
+- **Characters without a guild earn achievements too.** Everything that isn't about a guild
+  (levels, quests, professions, bosses, reputations...) is tracked and unlocked as usual; the
+  guild ones (Loyalty days, recruits, guild groups) wait until you join one. On joining, what
+  you earned meanwhile comes along quietly, like any progress from before.
 ## 0.1.4 (2026-12-10)
 - **Sharing to guild chat works again.** The game only lets addons post there from a click, so
   the unlock pop-up now has a **Share** button (available while the pop-up is showing).

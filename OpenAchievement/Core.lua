@@ -313,6 +313,7 @@ OA.MigrateNames = MigrateNames
 -------------------------------------------------------------------------------
 -- Saved data
 --   OpenAchievementDB.guilds[guildName].members[name][achId] = { t = earnedAt, old, dated }
+--     (a character in no guild: OpenAchievementDB.guilds["#noguild"], see OA.DataKey)
 --   OpenAchievementDB.guilds[guildName].classes[name] = classFile
 --   OpenAchievementDB.guilds[guildName].recruits[name] = { ... } (Recruitment.lua)
 --   OpenAchievementDB.chars[name] = { days = { [guildKey] = { n, last } }, tracked, counters }
@@ -334,12 +335,15 @@ end
 -- your own guild, so nothing is sent to or taken from anyone else.)
 -- Data saved by older versions under the bare guild name moves to the new key.
 -- Asked for every record merged and every page drawn: the game is asked once per frame.
+-- A character in no guild keeps its records under SOLO_KEY (see OA.DataKey).
+local SOLO_KEY = "#noguild"
+OA.SOLO_KEY = SOLO_KEY
 local guildKey, guildKeyFor
-local guildNow, guildNowAt = nil, nil
+local guildNow, guildNowAt = nil, nil -- the guild's name, "" while it loads, false: no guild
 function OA.GuildKey()
     local now = GetTime()
     if guildNowAt ~= now then
-        guildNow = IsInGuild() and GetGuildInfo("player") or false
+        guildNow = IsInGuild() and (GetGuildInfo("player") or "") or false
         guildNowAt = now
     end
     local g = guildNow
@@ -352,18 +356,52 @@ function OA.GuildKey()
     return guildKey
 end
 
+-- Where my records go: the guild's data, or with no guild the "no guild" data, so a
+-- guildless character still earns everything that isn't about a guild. nil while the game
+-- hasn't said yet which guild I'm in.
+function OA.DataKey()
+    local key = OA.GuildKey()
+    if key then return key end
+    if guildNow == false then return SOLO_KEY end
+    return nil
+end
+
+-- The data my records are in (despite the name, the "no guild" data when I'm in none: use
+-- OA.GuildKey() to ask whether I'm in a guild).
 function OA.GuildData()
     if not OA.db then return nil end
-    local key = OA.GuildKey()
+    local key = OA.DataKey()
     if not key then return nil end
     local guilds = OA.db.guilds
     local gd = guilds[key]
     if not gd then
-        gd = guilds[guildKeyFor] or { members = {} }
-        guilds[guildKeyFor] = nil
+        if key == SOLO_KEY then
+            gd = { members = {} }
+        else
+            gd = guilds[guildKeyFor] or { members = {} }
+            guilds[guildKeyFor] = nil
+        end
         guilds[key] = gd
     end
     return gd
+end
+
+-- Joining a guild: what I earned while in no guild comes along, quietly like any progress
+-- from before (it wasn't earned in this guild, so it isn't news for its feed or chat).
+-- The "no guild" copy stays, for if I leave again.
+function OA.CarrySolo()
+    local me, key = OA.Me(), OA.GuildKey()
+    local solo = key and OA.db and OA.db.guilds[SOLO_KEY]
+    local m = me and type(solo) == "table" and type(solo.members) == "table" and solo.members[me]
+    if type(m) ~= "table" then return 0 end
+    local n = 0
+    for id, rec in pairs(m) do
+        if type(rec) == "table" and OA.ValidTime(rec.t) and not OA.GetRecord(me, id) then
+            local _, newly = OA.MergeRecord(me, id, rec.t, not rec.dated or nil, rec.dated or nil)
+            if newly then n = n + 1 end
+        end
+    end
+    return n
 end
 
 local noChar = {} -- stands in until my name is known (never saved)
@@ -524,7 +562,7 @@ end
 
 -- Points and count from a given guild's data (nil = the current guild, cached).
 function OA.StatsIn(gkey, name)
-    if not gkey or gkey == OA.GuildKey() then return OA.MemberStats(name) end
+    if not gkey or gkey == OA.DataKey() then return OA.MemberStats(name) end
     local pts, n = 0, 0
     for id, rec in pairs(OA.RecordsIn(gkey, name) or {}) do
         local def = OA.byId[id]
@@ -545,8 +583,8 @@ function OA.NoteCharacter(level)
     if type(class) == "string" then c.class = class end
     level = tonumber(level) or UnitLevel("player")
     if type(level) == "number" and level > 0 then c.level = level end
-    local key = OA.GuildKey()
-    if key then c.guild = key end -- kept after leaving: their records stay with that guild
+    local key = OA.DataKey()
+    if key then c.guild = key end -- where its records are now (the "no guild" data when in none)
     c.seen = time()
     c.hidden = nil -- logging in brings a hidden character back
 end
@@ -603,7 +641,7 @@ end
 
 -- The guild name of a data key ("Guild - Faction" -> "Guild").
 function OA.GuildLabel(gkey)
-    if type(gkey) ~= "string" then return nil end
+    if type(gkey) ~= "string" or gkey == SOLO_KEY then return nil end
     return gkey:match("^(.-) %- %a+$") or gkey
 end
 
@@ -635,7 +673,7 @@ local function FeedInsert(e)
 end
 
 function OA.GetFeed(limit)
-    local gd = OA.GuildData()
+    local gd = OA.GuildKey() and OA.GuildData() -- (no guild, no guild feed)
     if not gd then return {} end
     if gd ~= feedGd or OA.recVersion ~= feedRec or (OA.achVersion or 0) ~= feedAch or OA.rosterVersion ~= feedRoster then
         feedGd, feedRec, feedAch, feedRoster = gd, OA.recVersion, OA.achVersion or 0, OA.rosterVersion
@@ -663,6 +701,7 @@ end
 
 -- The newest feed entry, or nil (without copying the list).
 function OA.FeedNewest()
+    if not OA.GuildKey() then return nil end
     OA.GetFeed(0)
     return feedCache[1]
 end
@@ -2140,24 +2179,28 @@ end
 -------------------------------------------------------------------------------
 -- Startup & events
 -------------------------------------------------------------------------------
-local startedFor, guildCheck = nil, 0 -- the guild Start ran for; PLAYER_GUILD_UPDATE counter
+local startedFor, guildCheck = nil, 0 -- the data Start ran for; PLAYER_GUILD_UPDATE counter
+-- Runs in a guild and out of one: with no guild, everything that isn't about a guild is
+-- still earned (into the "no guild" data), just not shared with anyone.
 local function Start(tries)
-    if started or not IsInGuild() then return end
+    if started then return end
     if not OA.GuildData() or not OA.Me() then
         tries = (tries or 0) + 1
         if tries < 10 then C_Timer.After(3, function() Start(tries) end) end
         return
     end
     started = true
-    startedFor = OA.GuildKey()
+    startedFor = OA.DataKey()
+    local inGuild = OA.GuildKey() ~= nil
     OA.NoteCharacter()
     CleanRecords()
     if OA.InitUnitTooltip then pcall(OA.InitUnitTooltip) end
     MigrateNames()
-    OA.RequestRoster()
+    if inGuild then OA.RequestRoster() end
     local gd = OA.GuildData()
     wasEmpty = not (gd.members[OA.Me()] and next(gd.members[OA.Me()]))
     local _, before = OA.MemberStats(OA.Me())
+    if inGuild then OA.CarrySolo() end
     OA.TrackMoney()
     OA.CheckAll(true) -- catch up quietly on things done before installing
     OA.RebaseDates()
@@ -2165,7 +2208,7 @@ local function Start(tries)
     if after > before then
         OA.Print(("You unlocked %d achievements from your past adventures! Type /oa to see them."):format(after - before))
     end
-    OA.Sync()
+    if inGuild then OA.Sync() end
     if OA.InitLegacy then C_Timer.After(5, function() OA.InitLegacy() end) end
     if OA.db.settings.feedShown and OA.SetFeedShown then OA.SetFeedShown(true) end
     OA.FireUpdate()
@@ -2283,7 +2326,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LOGIN" then
         C_Timer.After(5, function()
             Start()
-            if not started then OA.NoteCharacter() end -- guildless too, for the Characters page
+            if not started then OA.NoteCharacter() end -- still loading: for the Characters page
         end)
     elseif event == "PLAYER_GUILD_UPDATE" then
         -- The game can say "not in a guild" for a moment (loading screens, guild changes), so
@@ -2292,17 +2335,18 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local mine = guildCheck
         C_Timer.After(IsInGuild() and 3 or 5, function()
             if mine ~= guildCheck then return end
-            local key = IsInGuild() and OA.GuildKey()
+            local key = OA.DataKey()
             if started and key == startedFor then return end -- nothing really changed
-            if started or not IsInGuild() then
-                -- Left (or moved to another guild): forget the old guild's roster.
+            if started then
+                -- Joined, left or moved to another guild: forget the old guild's roster, and
+                -- start again on the new data.
                 started, startedFor = false, nil
                 wipe(roster)
                 OA.rosterLoaded = false
                 OA.rosterVersion = OA.rosterVersion + 1
                 OA.FireUpdate()
             end
-            if IsInGuild() then Start() end
+            Start()
         end)
     elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
         -- Not a Lua error (pcall can't catch it): the game refused a call of ours. Said in
@@ -2546,7 +2590,7 @@ SlashCmdList.OPENACHIEVEMENT = function(input)
             OA.Print(("This zone (%s): quests %s, explored %s."):format(tostring(map),
                 q and (q.done .. "/" .. q.total) or "?", a and (a.done .. "/" .. a.total) or "?"))
         end
-        OA.Print("Guild data: " .. tostring(OA.GuildKey()))
+        OA.Print("Guild data: " .. tostring(OA.DataKey()))
         if OA.LegacyDebug then OA.LegacyDebug() end
     elseif cmd == "quests" then
         -- The attunement and holiday quest ids, with their names, to check they're right.
