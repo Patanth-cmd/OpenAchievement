@@ -98,6 +98,20 @@ function OA.SendRecruits(full)
     SendEntries(list)
 end
 
+-- The recruits someone logged, as I know them: "count.checksum" for the sync digest
+-- (Core.lua's OA.Digest), the same on every client with the same entries.
+function OA.RecruitDigest(by)
+    local R = Recruits()
+    local n, sum = 0, 0
+    for name, e in pairs(R or {}) do
+        if type(e) == "table" and e.by == by then
+            n = n + 1
+            sum = (sum + OA._StrHash(Encode(name, e))) % 4294967296
+        end
+    end
+    return n .. "." .. sum
+end
+
 -- stage: nil on arrival, "wait" after waiting for the roster at login, "again" for entries
 -- looked at once more because their recruit wasn't in my roster yet.
 function OA.ReceiveRecruits(sender, parts, stage)

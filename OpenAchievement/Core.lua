@@ -52,7 +52,11 @@ for i, def in ipairs(OA.ACHIEVEMENTS) do
 end
 
 -- Achievements made at runtime (the Legacy dungeons).
+-- members table -> how many of its ids aren't known achievements (MergeRecord keeps it).
+local unconfirmed = setmetatable({}, { __mode = "k" })
+
 function OA.AddAchievements(defs)
+    wipe(unconfirmed) -- some unknown ids are known now
     for _, def in ipairs(defs) do
         if not OA.byId[def.id] then
             OA.ACHIEVEMENTS[#OA.ACHIEVEMENTS + 1] = def
@@ -96,13 +100,21 @@ local function Str(v)
     return (type(v) == "string" and v ~= "") and v or nil
 end
 
+-- Asked for every name read (roster, every addon message), so remembered: for good once
+-- known, and for 10 s while the game has none (usual on Forever, and early in a login).
+local realmCache, realmAt = nil, -1000
+local nameKeys, nameKeyCount, nameKeyRealm = {}, 0, nil -- NameKey answers, for the realm they used
 local function RealmName()
+    if realmCache and (realmCache ~= "" or GetTime() - realmAt < 10) then return realmCache end
     local ok, norm = pcall(GetNormalizedRealmName)
     norm = ok and Str(norm)
-    if norm then return norm end
-    local ok2, shown = pcall(GetRealmName)
-    shown = ok2 and Str(shown)
-    return shown and shown:gsub("[%s%-]", "") or ""
+    if not norm then
+        local ok2, shown = pcall(GetRealmName)
+        shown = ok2 and Str(shown)
+        norm = shown and shown:gsub("[%s%-]", "") or ""
+    end
+    realmCache, realmAt = norm, GetTime()
+    return norm
 end
 
 -- Not a surname: empty, our realm, or a server's internal name (surnames have no digits).
@@ -114,9 +126,7 @@ local function IsRealmPart(s)
 end
 
 -- The one key a character is stored and compared by.
-function OA.NameKey(raw)
-    raw = Str(raw)
-    if not raw then return nil end
+local function NameKey(raw)
     raw = raw:gsub("|Hplayer:[^|]*|h%[?([^%]|]+)%]?|h", "%1"):gsub("^%s+", ""):gsub("[%s%-]+$", "")
     if raw == "" then return nil end
     if OA.IS_FOREVER then
@@ -131,6 +141,25 @@ function OA.NameKey(raw)
     if raw:find("-", 1, true) then return raw end
     local realm = RealmName()
     return realm ~= "" and (raw .. "-" .. realm) or raw
+end
+
+-- The same names come in over and over (every roster update, every message), so answers
+-- are remembered, until the realm name changes (and at most a few thousand of them).
+function OA.NameKey(raw)
+    raw = Str(raw)
+    if not raw then return nil end
+    local realm = RealmName()
+    if realm ~= nameKeyRealm or nameKeyCount > 4000 then
+        wipe(nameKeys)
+        nameKeyCount, nameKeyRealm = 0, realm
+    end
+    local key = nameKeys[raw]
+    if key == nil then
+        key = NameKey(raw) or false
+        nameKeys[raw] = key
+        nameKeyCount = nameKeyCount + 1
+    end
+    return key or nil
 end
 OA.FullName = OA.NameKey
 
@@ -295,9 +324,16 @@ end
 -- guilds with the same name never mix. (The guild addon channel itself only ever reaches
 -- your own guild, so nothing is sent to or taken from anyone else.)
 -- Data saved by older versions under the bare guild name moves to the new key.
+-- Asked for every record merged and every page drawn: the game is asked once per frame.
 local guildKey, guildKeyFor
+local guildNow, guildNowAt = nil, nil
 function OA.GuildKey()
-    local g = IsInGuild() and GetGuildInfo("player")
+    local now = GetTime()
+    if guildNowAt ~= now then
+        guildNow = IsInGuild() and GetGuildInfo("player") or false
+        guildNowAt = now
+    end
+    local g = guildNow
     if not g or g == "" then return nil end
     if guildKeyFor ~= g then
         local faction = UnitFactionGroup("player")
@@ -373,11 +409,19 @@ function OA.MergeRecord(name, id, t, old, dated)
     end
     local rec = m[id]
     if not known and not rec then
-        local n = 0
-        for k in pairs(m) do
-            if not OA.byId[k] then n = n + 1 end
+        -- Counted once per member, then kept up to date (a login sync merges hundreds).
+        local n = unconfirmed[m]
+        if not n then
+            n = 0
+            for k in pairs(m) do
+                if not OA.byId[k] then n = n + 1 end
+            end
         end
-        if n >= MAX_UNCONFIRMED then return false end
+        if n >= MAX_UNCONFIRMED then
+            unconfirmed[m] = n
+            return false
+        end
+        unconfirmed[m] = n + 1 -- a new record is always taken (below)
     end
     local was = rec ~= nil
     local take
@@ -826,6 +870,9 @@ end
 -- Messaging (guild addon channel; the game only delivers it to guild members)
 --   H                      hello: I just logged in, please send me your records
 --   H;new                  hello from someone whose saved data is empty (reinstall, new PC)
+--   H;...;d=1              hello from 0.1.4+: answer with a digest, not all your records
+--   G;recs;recruits        my digest (count.checksum of my records, and of my recruits)
+--   R;name;name...         those people's data differs from mine: please send it
 --   M;rec;rec...           my own records
 --   Y;target;rec;rec...    what I know about target, sent back to a "new" hello so its
 --                          history comes back. Merged quietly.
@@ -882,9 +929,15 @@ function OA.Send(m, prio)
     end
 end
 
+local splitPatterns = {}
 local function Split(s, sep)
+    local pat = splitPatterns[sep]
+    if not pat then
+        pat = "(.-)" .. sep
+        splitPatterns[sep] = pat
+    end
     local t = {}
-    for p in (s .. sep):gmatch("(.-)" .. sep) do t[#t + 1] = p end
+    for p in (s .. sep):gmatch(pat) do t[#t + 1] = p end
     return t
 end
 
@@ -971,6 +1024,85 @@ end
 OA.SendMyRecords = SendMyRecords
 
 -------------------------------------------------------------------------------
+-- Digests. Answering every hello with all my records meant that one login in a big guild
+-- set off hundreds of messages, nearly all repeating what the newcomer already had. Now a
+-- 0.1.4+ hello is answered with one short digest per guildmate; the newcomer compares it
+-- with its own copy and asks ("R") only for the people whose data differs. Two clients with
+-- the same records get the same digest, whatever order they were stored in.
+-------------------------------------------------------------------------------
+local function StrHash(s)
+    local h = 5381
+    for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
+    return h
+end
+OA._StrHash = StrHash
+
+local digestCache = {} -- name -> { gd, recVersion, digest of their records }
+local function RecordsDigest(gd, name)
+    local c = digestCache[name]
+    if c and c[1] == gd and c[2] == OA.recVersion then return c[3] end
+    local n, sum = 0, 0
+    for id, rec in pairs(gd.members[name] or {}) do
+        if type(rec) == "table" then
+            n = n + 1
+            sum = (sum + StrHash(EncodeRec(id, rec))) % 4294967296
+        end
+    end
+    local d = n .. "." .. sum
+    digestCache[name] = { gd, OA.recVersion, d }
+    return d
+end
+
+-- "records;recruits", as I know them for name.
+function OA.Digest(name)
+    local gd = OA.GuildData()
+    if not gd or not name then return nil end
+    local r = OA.RecruitDigest and OA.RecruitDigest(name) or "0.0"
+    return RecordsDigest(gd, name) .. ";" .. r
+end
+
+local DIGEST_WINDOW = 90 -- digests are only looked at this long after my own hello
+-- digestDue: when the digest I've scheduled goes out (a time, not a flag, so nothing can
+-- stay stuck if a timer is ever lost).
+local helloAt, digestDue = nil, -1000
+local function SendDigest()
+    digestDue = -1000
+    local d = OA.Digest(OA.Me())
+    if d then OA.Send("G;" .. d, "NORMAL") end
+end
+
+-- Asked for my data: sent once for everyone who asked in the same moment, and at most
+-- every 10 s.
+local dumpDue, lastAsked = -1000, -1000
+local function ScheduleDump()
+    if GetTime() <= dumpDue + 1 then return end
+    local wait = math.max(1 + math.random() * 2, lastAsked + 10 - GetTime())
+    dumpDue = GetTime() + wait
+    C_Timer.After(wait, function()
+        dumpDue = -1000
+        lastAsked = GetTime()
+        lastFullSend = GetTime()
+        SendRecordsFor(OA.Me(), "M")
+        if OA.SendRecruits then OA.SendRecruits(false) end
+    end)
+end
+
+local wanted, wantDue = {}, -1000
+local function SendWants()
+    wantDue = -1000
+    local buf = "R"
+    for name in pairs(wanted) do
+        if #buf + 1 + #name > 250 then
+            OA.Send(buf, "NORMAL")
+            buf = "R"
+        end
+        buf = buf .. ";" .. name
+    end
+    wipe(wanted)
+    if buf ~= "R" then OA.Send(buf, "NORMAL") end
+end
+
+-------------------------------------------------------------------------------
 -- Taking back a wrong record about myself. Older versions gave alts their main's Legacy
 -- challenges (they're account-wide). Once the game proves this character never did one
 -- (OA.LegacyNotMine), its caught-up record is removed here and the guild is told ("D;id;...").
@@ -1033,12 +1165,13 @@ end
 local wasEmpty, restoreAsked = false, nil
 function OA.Sync()
     if wasEmpty then
-        OA.Send("H;new;v=" .. OA.VERSION, "NORMAL")
+        OA.Send("H;new;v=" .. OA.VERSION .. ";d=1", "NORMAL")
         restoreAsked = GetTime()
         wasEmpty = false
     else
-        OA.Send("H;v=" .. OA.VERSION, "NORMAL")
+        OA.Send("H;v=" .. OA.VERSION .. ";d=1", "NORMAL")
     end
+    helloAt = GetTime()
     SendOldDrops()
     SendMyRecords(true)
 end
@@ -1105,9 +1238,10 @@ end
 -- quiet.
 local restoreWait = {}
 handlers.H = function(sender, parts)
-    local isNew, theirs = false, nil
+    local isNew, theirs, digest = false, nil, false
     for i = 2, #parts do
         if parts[i] == "new" then isNew = true end
+        if parts[i] == "d=1" then digest = true end
         local v = parts[i]:match("^v=(.+)$")
         if v then theirs = v end
     end
@@ -1122,7 +1256,16 @@ handlers.H = function(sender, parts)
             end
         end)
     end
-    C_Timer.After(2 + math.random() * 8, function() SendMyRecords(false) end)
+    if digest then
+        -- One digest answers every hello heard while it waits.
+        if GetTime() > digestDue + 1 then
+            local wait = 2 + math.random() * 8
+            digestDue = GetTime() + wait
+            C_Timer.After(wait, SendDigest)
+        end
+    else
+        C_Timer.After(2 + math.random() * 8, function() SendMyRecords(false) end) -- older versions
+    end
     if isNew then
         local gd = OA.GuildData()
         if gd and gd.members[sender] and next(gd.members[sender]) then
@@ -1133,6 +1276,28 @@ handlers.H = function(sender, parts)
                     SendRecordsFor(sender, "Y;" .. sender)
                 end
             end)
+        end
+    end
+end
+
+-- A guildmate's digest, after my hello: ask for their data if mine differs.
+handlers.G = function(sender, parts)
+    if not helloAt or GetTime() - helloAt > DIGEST_WINDOW then return end
+    local theirs = tostring(parts[2]) .. ";" .. tostring(parts[3])
+    if #theirs > 48 or theirs == OA.Digest(sender) then return end
+    wanted[sender] = true
+    if GetTime() > wantDue + 1 then
+        wantDue = GetTime() + 1.5
+        C_Timer.After(1.5, SendWants)
+    end
+end
+
+handlers.R = function(sender, parts)
+    local me = OA.Me()
+    for i = 2, #parts do
+        if parts[i] == me then
+            ScheduleDump()
+            return
         end
     end
 end
@@ -1194,6 +1359,7 @@ handlers.D = function(sender, parts)
         end
     end
     if n > 0 then
+        unconfirmed[m] = nil
         OA.recVersion = OA.recVersion + 1
         if OA.FireUpdate then OA.FireUpdate() end
     end

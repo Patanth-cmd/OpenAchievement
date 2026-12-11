@@ -5,6 +5,12 @@
   rows (wrong tooltip, right-click hid a character, clicking opened the wrong guild's data).
 - Fixed: closing the window while Shift+dragging its corner left the scale following the mouse.
 - Clicking a page in the side list now ends a search instead of still showing the results.
+- Much less guild addon traffic at login: guildmates on 0.1.4 answer with a short summary of
+  their achievements, and only the ones that differ from what you already have are sent.
+  In a big guild one login used to set off hundreds of messages. Older versions still get
+  everything as before.
+- Lighter on incoming messages and roster updates: names, the realm and the guild are no
+  longer worked out again for every message and every record.
 
 ## 0.1.3 (2026-12-10)
 - Fixed: pet achievements didn't count vanity pets kept as items. Pet items in your bags now

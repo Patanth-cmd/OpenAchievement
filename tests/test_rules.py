@@ -272,7 +272,8 @@ r = incoming(OA, f"M;lvl25,{T-100},,,,")
 check(f"a normal time is still accepted ({stored('lvl25')})", stored("lvl25") == T - 100)
 bad_id = incoming(OA, f"M;lvl|cff,{T-100},,,,")
 check("an id with odd characters is refused", stored("lvl|cff") == "none")
-for junk in ["M", "M;", "M;;;;", "M;,,,,,", "Y", "Y;;", "C", "C;,,,,,,", "C;x,y,z,w,v,u,t", "H;new;x", ";;;", "Z;1;2", "M;" + "x" * 300]:
+for junk in ["M", "M;", "M;;;;", "M;,,,,,", "Y", "Y;;", "C", "C;,,,,,,", "C;x,y,z,w,v,u,t", "H;new;x", ";;;", "Z;1;2", "M;" + "x" * 300,
+             "G", "G;", "G;;;", "G;" + "9" * 60, "R", "R;", "R;;;", "H;d=1;d=1"]:
     r = incoming(OA, junk)
     check(f"junk message {junk[:20]!r} causes no error ({r})", r == "ok")
 
@@ -318,6 +319,70 @@ incoming(OA, "H;new;v=0.1.2")
 check("H;new;v=... is still read as a restore request", True)
 users = lua(r'''function(OA) local u = OA.AddonUsers()["Al Jones"]; return u and u.v or "none" end''')(OA)
 check(f"guildmate's version is remembered ({users})", users == "0.1.2")
+
+# ---------------------------------------------------------------- digest sync
+kinds = lua(r'''function() local t = {}
+  for _, m in ipairs(OUT) do local k = m:match("^(%a);") or m; t[k] = (t[k] or 0) + 1 end
+  local s = {} for k, n in pairs(t) do s[#s + 1] = k .. n end table.sort(s) return table.concat(s, ",") end''')
+lua(r'''function(OA)
+  GD.members["Me Self"] = GD.members["Me Self"] or {}
+  GD.members["Me Self"].lvl10 = { t = NOW - 500 }
+  GD.members["Al Jones"] = { lvl10 = { t = NOW - 400 }, lvl20 = { t = NOW - 300, old = true } }
+end''')(OA)
+ver(OA, "0.1.4")
+incoming(OA, "H;v=0.1.4;d=1"); incoming(OA, "H;v=0.1.4;d=1")
+runTimers()
+k = kinds()
+check(f"a 0.1.4 hello is answered with one digest, not my records ({k})", k == "G1")
+ver(OA, "0.1.4")
+incoming(OA, "H;v=0.1.3")
+runTimers()
+k = kinds()
+check(f"an older hello still gets my records ({k})", "M" in k and "G" not in k)
+same = lua(r'''function(OA)
+  GD.members["X One"] = { a1 = { t = 1 }, b2 = { t = 2, old = true }, c3 = { t = 3, dated = true } }
+  GD.members["X Two"] = {}
+  GD.members["X Two"].c3 = { t = 3, dated = true }; GD.members["X Two"].a1 = { t = 1 }
+  GD.members["X Two"].b2 = { t = 2, old = true }
+  local d1, d2 = OA.Digest("X One"), OA.Digest("X Two")
+  GD.members["X Two"].b2 = { t = 2 }
+  OA.recVersion = OA.recVersion + 1
+  return tostring(d1 == d2) .. "," .. tostring(OA.Digest("X Two") ~= d1)
+end''')(OA)
+check(f"same records give the same digest in any order, a change gives another ({same})", same == "true,true")
+ver(OA, "0.1.4")
+lua("function(OA) OA.Sync() end")(OA)
+alD = lua('function(OA) return OA.Digest("Al Jones") end')(OA)
+incoming(OA, "G;" + alD)
+runTimers()
+k = kinds()
+check(f"a digest matching my copy asks for nothing ({k})", "R" not in k)
+ver(OA, "0.1.4")
+lua("function(OA) OA.Sync() end")(OA)
+incoming(OA, "G;3.123;0.0")
+lua(r'''function(OA) OA._OnAddonMessage(OA.PREFIX, "G;9.9;0.0", "GUILD", "Bob Smith") end''')(OA)
+runTimers()
+rs = lua(r'''function() for _, m in ipairs(OUT) do if m:sub(1, 2) == "R;" then return m end end return "none" end''')()
+check(f"differing digests are asked for in one message ({rs})",
+      rs.startswith("R;") and "Al Jones" in rs and "Bob Smith" in rs)
+ver(OA, "0.1.4")
+lua(r'''function(OA) CLOCK = CLOCK + 200 end''')(OA)
+incoming(OA, "G;3.123;0.0")
+runTimers()
+check(f"a digest long after my hello is ignored ({kinds()})", "R" not in kinds())
+ver(OA, "0.1.4")
+incoming(OA, "R;Bob Smith")
+runTimers()
+check(f"a request for someone else sends nothing ({kinds()})", kinds() == "")
+nM = lua(r'''function() local n = 0 for _, m in ipairs(OUT) do if m:sub(1, 2) == "M;" then n = n + 1 end end return n end''')
+ver(OA, "0.1.4")
+incoming(OA, "R;Me Self")
+runTimers()
+single = nM()
+ver(OA, "0.1.4")
+incoming(OA, "R;Me Self"); incoming(OA, "R;Bob Smith;Me Self")
+runTimers()
+check(f"asked twice at once, my records go out once ({nM()} M, one dump is {single})", single > 0 and nM() == single)
 
 # ---------------------------------------------------------------- new kinds
 prog = lua(r'''function(OA, id)
