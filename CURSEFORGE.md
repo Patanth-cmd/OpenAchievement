@@ -9,8 +9,8 @@ guildmates see what you've earned, live, in a guild feed and on a leaderboard.
 ## Features
 
 **Achievements**
-- Over 220 achievements in 14 categories: Leveling, Loyalty, Wealth, Professions, Quests, Adventure,
-  Raids, PvP, Reputation, Collections, Exploration, Feats, Holidays and Dungeons.
+- Over 220 achievements in 13 categories: Leveling, Loyalty, Wealth, Professions, Quests, Adventure,
+  Raids, PvP, Reputation, Collections, Exploration, Feats and Holidays.
 - Raid attunements, low-death survival runs, secret mishaps (Hogger remembers), Grand Feats made of
   other achievements, and a Feast of Winter Veil page.
 - "Tales of <zone>" quest achievements and exploration achievements for every zone, with
@@ -36,9 +36,9 @@ guildmates see what you've earned, live, in a guild feed and on a leaderboard.
 - Achievement links in chat: `[OA: Dragonslayer]` turns into a clickable link for anyone with the addon.
 - Each guild's data stays separate, and is shared only over the guild addon channel.
 
-**Legacy Challenges**
-- WoW: Forever's own Legacy challenges, in the same window. Anything the addon already covers links to
-  the matching category, so nothing is counted twice.
+**Legacy**
+- WoW: Forever's own Legacy challenges, dungeons included, in the same window. Anything the addon
+  already covers links to the matching category, so nothing is counted twice.
 
 **Clean and light**
 - A clean dark window you can drag to any size, and scale from 70% to 140% (Shift+drag or the options).

@@ -172,9 +172,9 @@ end
 -------------------------------------------------------------------------------
 -- Data helpers
 -------------------------------------------------------------------------------
--- Categories, in order. "Dungeons" is always last: its achievements are made at runtime
--- from the game's Legacy data (Legacy.lua), so it may be empty for a while after login.
--- Categories filled from the Legacy pane (OA.CONFIG.legacyCategories), always listed last.
+-- Categories, in order. Those filled from the Legacy pane (OA.CONFIG.legacyCategories) are
+-- listed last: their achievements are made at runtime from the game's Legacy data
+-- (Legacy.lua), so they may be empty for a while after login.
 local LEGACY_CATS, isLegacyCat = {}, {}
 for _, c in ipairs(OA.CONFIG.legacyCategories or {}) do
     if not isLegacyCat[c.category] then
@@ -222,7 +222,6 @@ local CAT_ICONS = {
     ["PvP"] = "INV_BannerPVP_01",
     ["Reputation"] = "INV_Scroll_03",
     ["Exploration"] = "INV_Misc_Spyglass_03",
-    ["Dungeons"] = "INV_Misc_Bone_HumanSkull_01",
     ["Professions"] = "Trade_Tailoring",
     ["Feats"] = "INV_Misc_Gem_Diamond_02",
     ["Holidays"] = "INV_Holiday_Christmas_Present_01",
@@ -1115,7 +1114,7 @@ local function DrawCategory(cat, name, isMe)
     local lastGroup, shown = nil, 0
     for _, def in ipairs(defs) do
         if PassesFilter(def, m[def.id]) then
-            -- Dungeons are grouped under the Legacy challenge they belong to.
+            -- Achievements are grouped under their group's heading.
             if def.group and def.group ~= lastGroup then
                 lastGroup = def.group
                 y = SectionHeader(def.group, y + (y > 0 and 8 or 2))
@@ -1158,7 +1157,7 @@ local function DrawSearch(text, name, isMe)
         end
     end
     -- Legacy Challenges match too, except the groups that are already achievements above
-    -- (Dungeons, Tradeskills): those would show up twice.
+    -- (Tradeskills): those would show up twice.
     local ov = OA.LegacyOverview and OA.LegacyOverview(true)
     if ov then
         local first = true
@@ -1211,7 +1210,7 @@ local function DrawLegacy()
         local g = ov.groups[gname]
         local any = false
         if g.category then
-            -- Already achievements of ours (Dungeons, Professions): one line pointing there
+            -- Already achievements of ours (Professions): one line pointing there
             -- instead of the same challenges a second time.
             y = SectionHeader(gname, y + 10)
             local n = Note(("%d / %d Legacy Points"):format(g.earned, g.total), CW - 4, y - 24, C.textDesc, true)
@@ -2042,7 +2041,7 @@ local function Build()
         anchor = Item("cat:" .. cat, cat, CatIcon(cat), anchor, cat)
     end
     anchor = Label("LEGACY", anchor, 10)
-    anchor = Item("legacy", "Challenges", LEGACY_ICON, anchor)   -- under the LEGACY heading
+    anchor = Item("legacy", "Legacy", LEGACY_ICON, anchor)   -- every Legacy challenge, dungeons included
     anchor = Item("stats", "Statistics", "Interface\\Icons\\INV_Misc_Book_09", anchor)
     anchor = Label("GUILD", anchor, 10)
     anchor = Item("feed", "Guild Feed", "Interface\\Icons\\INV_Misc_Note_01", anchor)
@@ -2326,7 +2325,7 @@ local function Refresh()
 
     local h = 0
     if view == "legacy" and not searching then
-        f.title:SetText("Legacy Challenges")
+        f.title:SetText("Legacy")
         f.title:SetTextColor(LB.r, LB.g, LB.b)
         f.sub:SetText(ov and ("%d of %d Legacy Points, account-wide."):format(ov.earned, ov.total) or "Account-wide challenges from the game.")
         h = DrawLegacy()
@@ -2621,11 +2620,19 @@ end
 function OA.RefreshTracker()
     if not OA.db then return end
     local list = Tracked()
-    -- Earned or no longer known achievements drop off.
+    -- Earned or no longer known achievements drop off. (Legacy ones are only known a few
+    -- seconds after login: they're kept, just not shown, until then.)
+    local shown = {}
     for i = #list, 1, -1 do
         local def = OA.byId[list[i]]
-        if not def or OA.IsEarnedRec(OA.GetRecord(OA.Me(), def.id)) then table.remove(list, i) end
+        if (not def and OA.legacyLoaded) or (def and OA.IsEarnedRec(OA.GetRecord(OA.Me(), def.id))) then
+            table.remove(list, i)
+        end
     end
+    for _, id in ipairs(list) do
+        if OA.byId[id] then shown[#shown + 1] = id end
+    end
+    list = shown
     if #list == 0 then
         if tracker then tracker:Hide() end
         return

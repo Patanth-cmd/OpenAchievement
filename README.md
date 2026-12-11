@@ -34,10 +34,10 @@ Everyone in the guild who wants to take part needs the addon, and everyone shoul
 
 ## What's in it
 - **Over 220 achievements** across Leveling, Loyalty, Wealth, Professions, Quests, Adventure, Raids,
-  PvP, Reputation, Collections, Exploration, Feats, Holidays and Dungeons: raid attunements, low-death
+  PvP, Reputation, Collections, Exploration, Feats and Holidays: raid attunements, low-death
   survival runs, secret mishaps, Grand Feats made of other achievements, and the Feast of Winter Veil.
-- **Legacy Challenges**: WoW: Forever's own Legacy challenges, folded in without doubling up. Challenges
-  the addon already covers link to the matching category.
+- **Legacy**: WoW: Forever's own Legacy challenges (dungeons included), folded in without doubling up.
+  Challenges the addon already covers link to the matching category.
 - **Progress you already have counts.** Levels, gold, kills, quests and explored areas from before you
   installed are picked up, but unlock quietly, so they don't flood the guild feed.
 - **Guild Feed** (an IRC-style chat window), **Leaderboard**, **Statistics** and **Recruitment** pages.

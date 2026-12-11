@@ -56,7 +56,12 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
 - Game ids: checked against Wowhead Classic on 2026-12-09 (quests, spell 21343, all faction
   ids, stats 319/328/334/338/588 match; Horde treats fixed to 6962). Still to confirm in game:
   stat 339 (mounts), the boss statistics, maps 2482/2548/2652. `/oa verify` checks them all in
-  game and also reports whether dungeon steps can be matched to boss-kill statistics and what
-  GetAchievementInfo says about who finished a Legacy challenge (earnedByMe / earnedBy).
+  game and also reports what GetAchievementInfo says about who finished a Legacy challenge
+  (earnedByMe / earnedBy).
+- Dungeon Legacy challenges are account-wide and the game can't say which character ran them,
+  so since 0.1.4 they're not achievements of ours: they're on the Legacy page (renamed from
+  "Challenges") with the game's own completion. Saved `dng`/`dngall` records are removed at
+  login. Only per-character groups (Tradeskills, from the character's own skill) may go in
+  `legacyCategories`.
 - Full localization is deferred: the UI text would need to be pulled into a locale table first.
 - Anything that needs the game itself (testing, screenshots, saved data) has to be done by the owner.

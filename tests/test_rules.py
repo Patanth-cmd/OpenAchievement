@@ -128,10 +128,13 @@ r = zone(OA, "enough");  check(f"zonecount reports when known zones already reac
 merge = lua(r'''function(OA, id) return (OA.MergeRecord("Al Jones", id, NOW - 10, false, false)) == true end''')
 OA.legacyLoaded = False
 check("real achievement id is stored", merge(OA, "lvl10"))
-check("Legacy-shaped id is kept before Legacy loads", merge(OA, "dng12345"))
-check("dngall id is kept before Legacy loads", merge(OA, "dngall678"))
+check("Legacy-shaped id is kept before Legacy loads", merge(OA, "lgc12345"))
+check("0.1.3 dungeon step id (account-wide, not per character) is refused", not merge(OA, "dng12345"))
+check("0.1.3 dungeon challenge id is refused", not merge(OA, "dngall678"))
 check("made-up id is refused", not merge(OA, "evil"))
-check("dng + letters is refused", not merge(OA, "dngABC"))
+check("lgc + letters is refused", not merge(OA, "lgcABC"))
+check("Dungeons are no longer one of our categories (they're on the Legacy page)",
+      lua('function(OA) for _, c in ipairs(OA.CONFIG.legacyCategories) do if c.group == "Dungeons" then return false end end return true end')(OA))
 cap = lua(r'''function(OA)
   local stored = 0
   for i = 1, 500 do if OA.MergeRecord("Bob Smith", "lgc" .. i, NOW - 10, false, false) then stored = stored + 1 end end
@@ -139,7 +142,20 @@ cap = lua(r'''function(OA)
 end''')(OA)
 check(f"unconfirmed Legacy ids capped per member (stored {cap})", cap == 200)
 OA.legacyLoaded = True
-check("unknown Legacy id refused once Legacy has loaded", not merge(OA, "dng999999"))
+check("unknown Legacy id refused once Legacy has loaded", not merge(OA, "lgc999999"))
+cleaned = lua(r'''function(OA)
+  local realDb = OA.db
+  OA.db = { chars = {}, guilds = { g = { members = { X = {
+    dng7001 = { t = NOW - 50 }, dngall900 = { t = NOW - 50, dated = true },
+    dngdeath50 = { t = NOW - 50 }, lvl10 = { t = NOW - 50 }, lgc5 = { t = NOW - 50 } } } } } }
+  OA._CleanRecords()
+  local m, s = OA.db.guilds.g.members.X, {}
+  for id in pairs(m) do s[#s + 1] = id end
+  table.sort(s)
+  OA.db = realDb
+  return table.concat(s, ",")
+end''')(OA)
+check(f"saved 0.1.3 dungeon records are removed, everything else kept ({cleaned})", cleaned == "dngdeath50,lgc5,lvl10")
 check("real id still stored after Legacy loads", merge(OA, "lvl20"))
 
 # ---------------------------------------------------------------- 5. recruitment

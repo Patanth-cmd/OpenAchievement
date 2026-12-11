@@ -1,6 +1,14 @@
 # Changelog
 
 ## 0.1.4 (unreleased)
+- Dungeons are no longer a category of achievements: the game counts dungeon Legacy challenges
+  for your whole account and can't say which character ran them, so alts were still credited
+  with dungeons they never did. The dungeon challenges are now on the Legacy page with the
+  game's own account-wide completion, like the raid challenges. Dungeon achievements already
+  earned are removed (and no longer count towards points or the leaderboard).
+- The side list's "Challenges" page is now called "Legacy".
+- Fixed: a tracked profession challenge was dropped from the tracker at login, before the
+  game's Legacy data had loaded.
 - Fixed: after visiting the Characters page, rows on the Recruitment page acted like character
   rows (wrong tooltip, right-click hid a character, clicking opened the wrong guild's data).
 - Fixed: closing the window while Shift+dragging its corner left the scale following the mouse.

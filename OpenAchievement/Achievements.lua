@@ -15,13 +15,15 @@ OA.CONFIG = {
     recruitWindowMinutes = 30,
 
     -- WoW: Forever's Legacy challenges turned into achievements, by the group name the game's
-    -- Legacy window shows. perStep = one achievement per dungeon in the challenge (plus one for
-    -- finishing it); otherwise one achievement per challenge. The Legacy Challenges page then
-    -- points to these categories instead of listing the same challenges again.
-    -- (Raids have their own achievements below, so the raid challenges stay on the Legacy page.)
+    -- Legacy window shows. perStep = one achievement per step of the challenge (plus one for
+    -- finishing it); otherwise one achievement per challenge. The Legacy page then points to
+    -- these categories instead of listing the same challenges again.
+    -- Only groups the game can credit to one character belong here: professions are read from
+    -- the character's own skill. Dungeon challenges are account-wide and the game can't say
+    -- which character ran them (alts were credited with their main's runs), so they stay on
+    -- the Legacy page, like the raid challenges.
     legacyCategories = {
         { group = "Tradeskills", category = "Professions", points = 10 },
-        { group = "Dungeons",    category = "Dungeons",    perStep = true, points = 5, finishPoints = 10 },
     },
     -- Single Legacy challenges (by achievement id) that one of our categories already covers:
     -- the Legacy page shows a link to the category instead of the challenge.

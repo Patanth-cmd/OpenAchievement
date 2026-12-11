@@ -75,9 +75,18 @@ end
 -- Guildmates' messages can't be trusted to stay small: once Legacy has loaded only real ids
 -- are kept, and before that at most MAX_UNCONFIRMED unknown ids per member.
 local MAX_UNCONFIRMED = 200
+-- "dng"/"dngall" ids only exist while some Legacy group is made per step (0.1.3 and older
+-- made the dungeons that way, and their records are no longer kept: see CleanRecords).
+local PER_STEP = false
+for _, cfg in ipairs(OA.CONFIG and OA.CONFIG.legacyCategories or {}) do
+    if cfg.perStep then PER_STEP = true end
+end
+local function StepId(id)
+    return id:match("^dng%d+$") ~= nil or id:match("^dngall%d+$") ~= nil
+end
 local function LegacyShaped(id)
     return type(id) == "string" and #id <= 24
-        and (id:match("^dng%d+$") or id:match("^dngall%d+$") or id:match("^lgc%d+$")) ~= nil
+        and (id:match("^lgc%d+$") ~= nil or (PER_STEP and StepId(id)))
 end
 
 -------------------------------------------------------------------------------
@@ -457,7 +466,8 @@ local function CleanRecords()
     for _, gd in pairs(OA.db.guilds or {}) do
         for _, m in pairs(gd.members or {}) do
             for id, rec in pairs(m) do
-                if type(rec) ~= "table" or not OA.ValidTime(rec.t) or (rec.r and rec.r >= rec.t) then
+                if type(rec) ~= "table" or not OA.ValidTime(rec.t) or (rec.r and rec.r >= rec.t)
+                    or (not PER_STEP and type(id) == "string" and StepId(id)) then -- 0.1.3 dungeon steps
                     m[id] = nil
                 else
                     if rec.by then rec.old = true; rec.dated = nil end
@@ -466,7 +476,9 @@ local function CleanRecords()
             end
         end
     end
+    OA.recVersion = OA.recVersion + 1
 end
+OA._CleanRecords = CleanRecords -- for tests
 
 -- Points and count for one member, cached until a record or the achievement list changes
 -- (the leaderboard asks for every member on every redraw).
@@ -2318,8 +2330,10 @@ function OA.Verify()
     print("  New zones: " .. table.concat(maps, ", "))
     if OA.LegacyWhoInfo then
         local w = OA.LegacyWhoInfo()
-        print(("  Dungeon steps checked by this character's boss kills: %d of %d (statistics with a boss: %d)."):format(
-            w.mapped, w.steps, w.statsWithCreature))
+        if w.steps > 0 then -- only when some Legacy group is made per step (none since 0.1.4)
+            print(("  Legacy steps checked by this character's boss kills: %d of %d (statistics with a boss: %d)."):format(
+                w.mapped, w.steps, w.statsWithCreature))
+        end
         print("  Who finished a Legacy challenge: " .. (w.sample or "no completed challenge to look at"))
     else
         print("  Legacy challenges not loaded yet: try again in a minute.")
