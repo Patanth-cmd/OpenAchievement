@@ -937,6 +937,16 @@ local AcquireRow, rowPool = Pool(function()
     r:SetScript("OnLeave", GameTooltip_Hide)
     return r
 end)
+-- Rows are shared by the leaderboard, Characters and Recruitment: a reused row must not keep
+-- a character row's click and tooltip behaviour.
+do
+    local acquire = AcquireRow
+    AcquireRow = function()
+        local r = acquire()
+        r.isChar, r.gkey, r.seen = nil, nil, nil
+        return r
+    end
+end
 
 -------------------------------------------------------------------------------
 -- Pages
@@ -1804,6 +1814,14 @@ local function NavItem(nav, key, label, icon, anchor, cat)
     end)
     item:SetScript("OnClick", function(self)
         view = self.key
+        -- Picking a page ends a search, or the page would still show the search results.
+        if searchText ~= "" or (f.search and (f.search:GetText() or "") ~= "") then
+            searchText = ""
+            if f.search then
+                f.search:SetText("")
+                f.search:ClearFocus()
+            end
+        end
         scroll:SetVerticalScroll(0)
         OA.UI_Refresh()
     end)
@@ -1951,6 +1969,14 @@ local function Build()
         if OA.RefreshOptions then OA.RefreshOptions() end
     end
     grip:SetScript("OnDoubleClick", f.ResetSize)
+    -- Closed mid-drag (Escape): the corner never sees its mouse-up, so end the drag here.
+    f:HookScript("OnHide", function()
+        if grip:GetScript("OnUpdate") then
+            grip:SetScript("OnUpdate", nil)
+            if OA.RefreshOptions then OA.RefreshOptions() end
+        end
+        if not grip.scaling then f:StopMovingOrSizing() end
+    end)
     grip:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Drag to resize the window.", 1, 1, 1)
