@@ -254,7 +254,7 @@ function OA.MergeCharData(dst, src)
         dst.bankPets = type(dst.bankPets) == "table" and dst.bankPets or {}
         for id in pairs(src.bankPets) do dst.bankPets[id] = true end
     end
-    for _, k in ipairs({ "class", "level", "guild", "seen" }) do
+    for _, k in ipairs({ "class", "level", "guild", "seen", "profsCleaned" }) do
         if dst[k] == nil then dst[k] = src[k] end
     end
 end
@@ -1177,15 +1177,25 @@ local function SendDrops(ids)
 end
 
 -- Removes my wrong caught-up records; returns how many.
+-- Profession ones are only looked at once per character and guild (c.profsCleaned), to clean up
+-- after the old versions: later on, a missing skill means the profession was unlearned, and
+-- what was earned with it stays.
 function OA.DropWrongRecords()
     local me, gd = OA.Me(), OA.GuildData()
     local m = me and gd and gd.members[me]
     if not m or not OA.LegacyNotMine then return 0 end
     local c = OA.CharData()
+    local key = OA.DataKey() or ""
+    local cleaned = type(c.profsCleaned) == "table" and c.profsCleaned or {}
+    local profsDone = cleaned[key]
+    if not profsDone and OA.ProfessionsReadable and OA.ProfessionsReadable() then
+        cleaned[key] = true
+        c.profsCleaned = cleaned
+    end
     local ids = {}
     for id, rec in pairs(m) do
         local def = OA.byId[id]
-        if def and (rec.old or rec.dated) and OA.LegacyNotMine(def) then ids[#ids + 1] = id end
+        if def and (rec.old or rec.dated) and not (def.skillLine and profsDone) and OA.LegacyNotMine(def) then ids[#ids + 1] = id end
     end
     if #ids == 0 then return 0 end
     c.dropped = c.dropped or {}

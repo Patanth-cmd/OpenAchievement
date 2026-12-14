@@ -10,6 +10,9 @@
   be told apart from purchases, so they stay in the totals.)
 - Fixed: looking at another player's profession window could give you a profession achievement
   for their skill level.
+- Fixed: unlearning a profession could remove a Legacy profession achievement earned with it.
+- Fixed: an alt could be credited with a Legacy challenge another of your characters had
+  already finished.
 ## 0.1.4 (2026-12-10)
 - **Sharing to guild chat works again.** The game only lets addons post there from a click, so
   the unlock pop-up now has a **Share** button (available while the pop-up is showing).

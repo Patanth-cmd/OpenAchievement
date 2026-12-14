@@ -114,6 +114,16 @@ check("account bank deposit isn't spending", ev("SPENT()") == 0)
 do("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', 5); PAY(12)")
 check("a real purchase is", ev("SPENT()") == 12 and ev("HAS('spend10')"))
 
+# Professions: the clean-up of another character's Legacy challenges runs once, so what was
+# earned with a profession unlearned later stays.
+do("""OA.byId.lgcX = { id = "lgcX", name = "X", points = 10, kind = "legacy", skillLine = 171, skillReq = 125 }
+function GIVE() OA.GuildData().members[OA.Me()].lgcX = { t = NOW - 9, old = true }; ADVANCE(CLOCK + 1) end
+OA.CharData().profsCleaned = nil
+GIVE(); FIRST = OA.DropWrongRecords()""")
+check("another character's profession challenge is still cleaned up", ev("FIRST") == 1 and not ev("HAS('lgcX')"))
+do("GIVE(); SECOND = OA.DropWrongRecords()")
+check("an unlearned profession keeps its achievement", ev("SECOND") == 0 and ev("HAS('lgcX')"))
+
 # The game says "no guild" for a moment, with a check waiting.
 do("""EARNED, CHAT = {}, {}
 FIRE('PLAYER_ENTERING_WORLD'); GUILD = false; FIRE('PLAYER_GUILD_UPDATE'); ADVANCE(CLOCK + 4)
