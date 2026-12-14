@@ -490,11 +490,12 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ACHIEVEMENT_EARNED")
 ev:RegisterEvent("CRITERIA_UPDATE")
-ev:SetScript("OnEvent", function(_, event, achId)
+ev:SetScript("OnEvent", function(_, event, achId, alreadyEarned)
     statusDirty = true
     if event == "ACHIEVEMENT_EARNED" then
         statusNow = true
-        if type(achId) == "number" then live[achId] = true end
+        -- alreadyEarned: another character on the account had finished it before.
+        if type(achId) == "number" and alreadyEarned ~= true then live[achId] = true end
     end
     -- Earned challenges: anything may follow; criteria updates: statistics and Legacy only.
     if added and OA.QueueCheck then OA.QueueCheck(event == "CRITERIA_UPDATE" and OA.CHECK.criteria or nil) end

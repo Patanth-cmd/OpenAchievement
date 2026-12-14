@@ -238,6 +238,7 @@ function OA.MergeCharData(dst, src)
     for _, k in ipairs({ "goldIn", "goldOut" }) do
         if type(src[k]) == "number" then dst[k] = math.max(tonumber(dst[k]) or 0, src[k]) end
     end
+    if type(src.banked) == "number" then dst.banked = (tonumber(dst.banked) or 0) + src.banked end
     if type(src.tracked) == "table" then -- a list of ids
         dst.tracked = type(dst.tracked) == "table" and dst.tracked or {}
         local have = {}
@@ -1648,6 +1649,14 @@ end
 -- the same for everything done in one frame, and that's what the cache is keyed on.
 -------------------------------------------------------------------------------
 local started = false -- set once the guild is known (Start, below)
+local startedFor = nil -- the data (OA.DataKey) Start ran for
+
+-- The game can say "not in a guild" for a moment (loading screens). Until that has settled
+-- (PLAYER_GUILD_UPDATE, below) nothing is checked or earned: against the empty "no guild" data
+-- everything I already have would be announced again.
+local function DataMoved()
+    return started and OA.DataKey() ~= startedFor
+end
 
 local memo, memoAt = {}, -1
 local function Memo(key, fn, ...)
@@ -1704,10 +1713,11 @@ local function ReadSkillByLine(line)
     local p = Professions()
     local v = p.byLine[line] or (SKILL_PARENT[line] and p.byLine[SKILL_PARENT[line]]) or 0
     local fn = C_TradeSkillUI and C_TradeSkillUI.GetProfessionInfoBySkillLineID
-    -- Only for a profession this character has: for one it doesn't, the trade skill API
-    -- can answer with data that isn't this character's.
+    -- Only on a client with no profession list of its own: the trade skill API answers for
+    -- whatever profession window is open, so while looking at someone else's it gives THEIR
+    -- skill (and opening it is what sets off a check). The list is always this character's.
     local canList = (GetProfessions and GetProfessionInfo) or (GetNumSkillLines and GetSkillLineInfo)
-    if fn and (v > 0 or not canList) then
+    if fn and not canList then
         local ok, info = pcall(fn, line)
         local lvl = ok and type(info) == "table" and tonumber(info.skillLevel)
         if lvl and lvl > v then v = lvl end
@@ -1875,9 +1885,56 @@ end
 -------------------------------------------------------------------------------
 -- Gold that came in and went out, over the character's life. The game's "Total gold
 -- acquired" statistic covers everything before the addon; on top of that every change in
--- my money is added up as it happens (in: loot, quests, sales, mail; out: everything else).
+-- my money is added up as it happens (in: loot, quests, sales, mail; out: everything else),
+-- except gold moved to or from a guild or account bank.
 -------------------------------------------------------------------------------
 local STAT_GOLD_ACQUIRED = 328
+
+-- Gold put in or taken out of a bank isn't spent or earned, only moved. Two ways to tell:
+--   any change while the guild bank is open (and a moment after: the change can arrive late)
+--   a deposit or withdrawal call for exactly that amount, a moment ago (the account bank,
+--   which shares its window with the normal bank, where bank slots are really bought)
+-- c.banked is the net amount moved in (below 0: more was taken out).
+local GUILD_BANKER = 10 -- Enum.PlayerInteractionType.GuildBanker
+local TRANSFER_WAIT, BANK_GRACE = 10, 2
+local guildBankOpen, guildBankShut = false, -1000
+local transfers = {} -- { amount (+ taken out, - put in), when }
+
+function OA.SetGuildBankOpen(open)
+    if guildBankOpen and not open then guildBankShut = GetTime() end
+    guildBankOpen = open
+end
+
+function OA.NoteTransfer(amount)
+    amount = tonumber(amount)
+    if amount and amount ~= 0 then transfers[#transfers + 1] = { amount, GetTime() } end
+end
+
+local function IsTransfer(d)
+    local now, found = GetTime(), false
+    for i = #transfers, 1, -1 do
+        if now - transfers[i][2] > TRANSFER_WAIT then
+            table.remove(transfers, i)
+        elseif not found and transfers[i][1] == d then
+            table.remove(transfers, i)
+            found = true
+        end
+    end
+    return found or guildBankOpen or now - guildBankShut <= BANK_GRACE
+end
+
+local function HookBanks()
+    local function Hook(tbl, name, fn)
+        if type(tbl) == "table" and type(rawget(tbl, name)) == "function" then
+            pcall(hooksecurefunc, tbl, name, fn)
+        end
+    end
+    Hook(_G, "DepositGuildBankMoney", function(n) OA.NoteTransfer(-(tonumber(n) or 0)) end)
+    Hook(_G, "WithdrawGuildBankMoney", function(n) OA.NoteTransfer(n) end)
+    local bank = rawget(_G, "C_Bank")
+    Hook(bank, "DepositMoney", function(_, n) OA.NoteTransfer(-(tonumber(n) or 0)) end)
+    Hook(bank, "WithdrawMoney", function(_, n) OA.NoteTransfer(n) end)
+end
 
 function OA.TrackMoney()
     if not OA.Me() then return end
@@ -1889,7 +1946,10 @@ function OA.TrackMoney()
         c.goldOut = 0
     elseif c.lastMoney then
         local d = now - c.lastMoney
-        if d > 0 then c.goldIn = c.goldIn + d else c.goldOut = (c.goldOut or 0) - d end
+        if d == 0 then -- nothing moved
+        elseif IsTransfer(d) then c.banked = (c.banked or 0) - d
+        elseif d > 0 then c.goldIn = c.goldIn + d
+        else c.goldOut = (c.goldOut or 0) - d end
     end
     c.lastMoney = now
 end
@@ -1898,10 +1958,11 @@ function OA.GoldAcquired()
     return math.max(floor((OA.CharData().goldIn or 0) / 10000), OA.MoneyStat(STAT_GOLD_ACQUIRED))
 end
 
--- Without a record of every purchase, what came in but isn't in my bags any more is what I spent.
+-- Without a record of every purchase, what came in but isn't in my bags any more (or moved to
+-- a bank, as far as the addon saw) is what I spent.
 function OA.GoldSpent()
     local fromStat = OA.MoneyStat(STAT_GOLD_ACQUIRED)
-    fromStat = fromStat > 0 and math.max(0, fromStat - floor(GetMoney() / 10000)) or 0
+    fromStat = fromStat > 0 and math.max(0, fromStat - floor((GetMoney() + (OA.CharData().banked or 0)) / 10000)) or 0
     return math.max(floor((OA.CharData().goldOut or 0) / 10000), fromStat)
 end
 
@@ -2096,7 +2157,7 @@ end
 local seenOpen = {}
 function OA.CheckAll(silent, only)
     local gd = OA.GuildData()
-    if not gd or not OA.Me() then return end
+    if not gd or not OA.Me() or DataMoved() then return end
     TouchDay()
     local mine = gd.members[OA.Me()] or {}
     local caughtUp = 0
@@ -2163,7 +2224,7 @@ local function GuildiesInGroup()
 end
 
 local function OnEncounterEnd(encounterID, encounterName, _, _, success)
-    if success ~= 1 or not started then return end
+    if success ~= 1 or not started or DataMoved() then return end
     local guildies = GuildiesInGroup()
     for _, def in ipairs(OA.ACHIEVEMENTS) do
         if def.kind == "boss" and (def.boss == encounterName or def.encounterID == encounterID) then
@@ -2179,7 +2240,7 @@ end
 -------------------------------------------------------------------------------
 -- Startup & events
 -------------------------------------------------------------------------------
-local startedFor, guildCheck = nil, 0 -- the data Start ran for; PLAYER_GUILD_UPDATE counter
+local guildCheck = 0 -- PLAYER_GUILD_UPDATE counter
 -- Runs in a guild and out of one: with no guild, everything that isn't about a guild is
 -- still earned (into the "no guild" data), just not shared with anyone.
 local function Start(tries)
@@ -2253,7 +2314,7 @@ local function InCombat()
     return (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and UnitAffectingCombat("player"))
 end
 local function RunQueued()
-    if InCombat() then
+    if InCombat() or DataMoved() then
         C_Timer.After(3, RunQueued) -- ask again in a moment (cheap); no checks mid-fight
         return
     end
@@ -2314,6 +2375,8 @@ for _, e in ipairs({
     "UNIT_SPELLCAST_SUCCEEDED", -- counted spells (Snowball...)
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", -- the game refusing something of ours
     "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", -- pet items
+    "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED", -- gold moved, not spent
+    "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
 }) do
     pcall(ev.RegisterEvent, ev, e) -- not every client has every event
 end
@@ -2324,6 +2387,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             C_ChatInfo.RegisterAddonMessagePrefix(OA.PREFIX)
         end
     elseif event == "PLAYER_LOGIN" then
+        HookBanks()
         C_Timer.After(5, function()
             Start()
             if not started then OA.NoteCharacter() end -- still loading: for the Characters page
@@ -2374,11 +2438,15 @@ ev:SetScript("OnEvent", function(_, event, ...)
             petScanPending = true
             C_Timer.After(0.3, PetScan)
         end
+    elseif event == "GUILDBANKFRAME_OPENED" or event == "GUILDBANKFRAME_CLOSED" then
+        OA.SetGuildBankOpen(event == "GUILDBANKFRAME_OPENED")
+    elseif event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" then
+        if ... == GUILD_BANKER then OA.SetGuildBankOpen(event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW") end
     elseif event == "BANKFRAME_CLOSED" then
         if started and bankOpen then PetScan() end -- the bank can't be read once it's shut
         bankOpen = false
     elseif event == "CHAT_MSG_GUILD" then
-        if not started then return end
+        if not started or DataMoved() then return end
         -- My own line? Compare GUIDs (the 12th argument); names can be spelled differently.
         local msg, sender = ...
         local guid = select(12, ...)
@@ -2390,6 +2458,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         if mine then OA.CheckChat(msg) end
     else
+        if event == "PLAYER_ENTERING_WORLD" then OA.SetGuildBankOpen(false) end -- in case its closing was missed
         if event == "PLAYER_MONEY" and started then OA.TrackMoney() end
         if event == "PLAYER_LEVEL_UP" and started then OA.NoteCharacter((...)) end
         QueueCheck(EVENT_KINDS[event])

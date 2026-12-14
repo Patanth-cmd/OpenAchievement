@@ -5,6 +5,11 @@
   (levels, quests, professions, bosses, reputations...) is tracked and unlocked as usual; the
   guild ones (Loyalty days, recruits, guild groups) wait until you join one. On joining, what
   you earned meanwhile comes along quietly, like any progress from before.
+- Fixed: gold put in the guild bank counted as gold spent. Gold moved to or from a guild or
+  account bank no longer counts as spent or acquired. (Deposits made before this version can't
+  be told apart from purchases, so they stay in the totals.)
+- Fixed: looking at another player's profession window could give you a profession achievement
+  for their skill level.
 ## 0.1.4 (2026-12-10)
 - **Sharing to guild chat works again.** The game only lets addons post there from a click, so
   the unlock pop-up now has a **Share** button (available while the pop-up is showing).

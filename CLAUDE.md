@@ -34,9 +34,10 @@ game version 1.60.1, Lua 5.1). Player names are "First Surname". Public on GitHu
 - `Achievements.lua`: achievement definitions. Kinds are implemented in Core.lua's `progress`
   table (plus Zones.lua).
 - `tests/`: `luacompile.py`, `luasmoke.py` (loads every file and draws every page with stub
-  frames), and `test_rules.py` (behaviour tests). They need Python with `lupa`:
-  `python -I tests/luasmoke.py OpenAchievement` and `python -I tests/test_rules.py OpenAchievement`.
-  Run all three before committing.
+  frames), `test_rules.py` (behaviour tests) and `test_events.py` (login and game events, end to
+  end). They need Python with `lupa` (`.tools/venv/Scripts/python.exe` has it):
+  `python -I tests/luasmoke.py OpenAchievement`, and the same for `test_rules.py` and
+  `test_events.py`; `luacompile.py` takes the .lua files. Run all four before committing.
 - `bug-reports/`: **internal only**, git-ignored. The owner drops tester screenshots and notes here; read them, never commit or quote names from them.
 - `branding/`: logo, icon, banner, social preview, screenshots. `IDEAS.md`: the feature backlog. **Internal only**: it is git-ignored and must never be committed or quoted in public docs, issues or release notes.
 - `.claude/agents/`: two project agents. `addon-auditor` does a read-only full audit (bugs,

@@ -896,6 +896,48 @@ check(f"a guild still loading isn't taken for 'no guild' ({solo})", sp[4] == "ni
 check(f"joining a guild brings what was earned without one, quietly, and keeps the copy ({solo})",
       sp[5:] == ["New Guild - Horde", "true", "1", "true", "true"])
 
+# ---------------------------------------------------------------- someone else's professions
+other = lua(r"""function(OA)
+  local realProf, realInfo, realTS = GetProfessions, GetProfessionInfo, C_TradeSkillUI
+  -- I have 130 alchemy; a guildmate's alchemy window (300) is open.
+  GetProfessions = function() return 1 end
+  GetProfessionInfo = function() return "Alchemy", "", 130, 300, 0, 0, 171 end
+  C_TradeSkillUI = { GetProfessionInfoBySkillLineID = function() return { skillLevel = 300 } end }
+  CLOCK = CLOCK + 1
+  local mine, forever = OA.SkillByLine(171), OA.SkillByLine(2937)
+  GetProfessions, GetProfessionInfo, C_TradeSkillUI = realProf, realInfo, realTS
+  CLOCK = CLOCK + 1
+  return mine .. "," .. forever
+end""")(OA)
+check(f"looking at someone else's profession never gives me their skill ({other})", other == "130,130")
+
+# ---------------------------------------------------------------- banked gold isn't spent
+bank = lua(r"""function(OA)
+  local realMoney, realStat, realChar = GetMoney, OA.MoneyStat, OA.CharData
+  local G, money, acquired = 10000, 1000 * 10000, 0
+  local c = {}
+  OA.CharData = function() return c end
+  OA.MoneyStat = function(id) return id == 328 and acquired or 0 end
+  GetMoney = function() return money end
+  local out = {}
+  local function Move(d) money = money + d * G; OA.TrackMoney() end
+  local function Note() out[#out + 1] = OA.GoldAcquired() .. "/" .. OA.GoldSpent() end
+  CLOCK = CLOCK + 100
+  OA.TrackMoney(); Note()
+  OA.SetGuildBankOpen(true); Move(-500); Note()            -- guild bank deposit
+  Move(200); OA.SetGuildBankOpen(false); Note()            -- and some taken back out
+  CLOCK = CLOCK + 1; Move(-100); Note()                    -- arrives just after it closed
+  CLOCK = CLOCK + 10; Move(-50); Note()                    -- a real purchase
+  OA.NoteTransfer(-30 * G); Move(-30); Note()              -- account bank deposit
+  Move(-30); Note()                                        -- the same amount, really spent
+  OA.NoteTransfer(-20 * G); CLOCK = CLOCK + 60; Move(-20); Note() -- a deposit that never happened
+  acquired = 1000; Note()                                  -- the statistic agrees
+  GetMoney, OA.MoneyStat, OA.CharData = realMoney, realStat, realChar
+  return table.concat(out, ",")
+end""")(OA)
+check(f"gold moved to or from a bank is neither spent nor acquired ({bank})",
+      bank == "1000/0,1000/0,1000/0,1000/0,1000/50,1000/50,1000/80,1000/100,1000/100")
+
 failed = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(failed)}/{len(results)} passed")
 sys.exit(1 if failed else 0)
