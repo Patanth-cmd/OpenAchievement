@@ -13,6 +13,11 @@
 - Fixed: unlearning a profession could remove a Legacy profession achievement earned with it.
 - Fixed: an alt could be credited with a Legacy challenge another of your characters had
   already finished.
+- Much less guild traffic at login: your achievements are no longer all sent to everyone every
+  time you log in. A short summary goes out instead, and only guildmates whose copy is out of
+  date ask for the rest (one asks for everyone).
+- Smoother while the window is open just after login: the Legacy list is no longer looked for
+  on every redraw while the game is still loading it.
 ## 0.1.4 (2026-12-10)
 - **Sharing to guild chat works again.** The game only lets addons post there from a click, so
   the unlock pop-up now has a **Share** button (available while the pop-up is showing).

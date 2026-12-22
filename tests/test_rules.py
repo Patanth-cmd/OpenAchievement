@@ -401,6 +401,50 @@ ver(OA, "0.1.4")
 incoming(OA, "R;Me Self"); incoming(OA, "R;Bob Smith;Me Self")
 runTimers()
 check(f"asked twice at once, my records go out once ({nM()} M, one dump is {single})", single > 0 and nM() == single)
+ver(OA, "0.1.5")
+lua("function(OA) OA.Sync() end")(OA)
+runTimers()
+k = kinds()
+check(f"my login sends a hello and later my own digest, not my records ({k})", k == "H1,S1")
+selfD = lua('function(OA) return OA.Digest("Me Self") end')(OA)
+check("the login digest is my own digest", ("S;" + selfD) in outs().split("|"))
+ver(OA, "0.1.5")
+incoming(OA, "S;" + alD)
+runTimers()
+check(f"a guildmate's login digest matching my copy asks for nothing ({kinds()})", kinds() == "")
+ver(OA, "0.1.5")
+incoming(OA, "S;7.7;0.0")
+runTimers()
+rs = lua(r'''function() for _, m in ipairs(OUT) do if m:sub(1, 2) == "R;" then return m end end return "none" end''')()
+check(f"a guildmate's login digest differing from my copy is asked for ({rs})", rs == "R;Al Jones")
+ver(OA, "0.1.5")
+incoming(OA, "S;7.7;0.0")
+lua(r'''function(OA) OA._OnAddonMessage(OA.PREFIX, "R;Al Jones", "GUILD", "Bob Smith") end''')(OA)
+runTimers()
+check(f"someone else asking first: I don't ask too ({kinds()})", "R" not in kinds())
+for junk in ["S", "S;", "S;;;", "S;" + "9" * 60]:
+    incoming(OA, junk)
+runTimers()
+check("junk login digests don't error", True)
+carry = lua(r'''function(OA)
+  OUT = {}
+  local realGD, realKey = OA.GuildData, OA.GuildKey
+  GD.members["Me Self"] = GD.members["Me Self"] or {}
+  GD.members["Me Self"].lvl45 = nil
+  local solo = { members = { ["Me Self"] = { lvl45 = { t = NOW - 50, old = true } } } }
+  local realDB = OA.db
+  OA.db = { guilds = { [OA.SOLO_KEY] = solo }, chars = {}, settings = {} }
+  OA.GuildKey = function() return "Guild - Horde" end
+  local n = OA.CarrySolo()
+  runTimersFn()
+  OA.GuildKey, OA.db = realKey, realDB
+  local sent = ""
+  for _, m in ipairs(OUT) do if m:find("lvl45", 1, true) then sent = m end end
+  return n .. ":" .. sent
+end''')
+lua("function(f) runTimersFn = f end")(runTimers)
+c = carry(OA)
+check(f"achievements carried over on joining a guild are sent to it ({c})", c.startswith("1:M;lvl45,"))
 
 # ---------------------------------------------------------------- sharing to guild chat
 share = lua(r'''function(OA)

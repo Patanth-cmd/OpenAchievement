@@ -338,8 +338,14 @@ end
 -- { groups = {[name] = {name, list, earned, total, category}}, order, earned, total, done,
 -- count } or nil. category = the category of ours that already shows that group.
 -- withCriteria: also count each challenge's finished steps (e.critDone).
+-- The walk finding nothing (the game's achievement data not loaded yet) is tried again at most
+-- every STRUCTURE_RETRY seconds: the window asks on every redraw, and the walk is long.
+local STRUCTURE_RETRY = 10
+local structureTried = -1000
 function OA.LegacyOverview(withCriteria)
     if not structure then
+        if GetTime() - structureTried < STRUCTURE_RETRY then return nil end
+        structureTried = GetTime()
         structure = BuildStructure()
         if not structure then return nil end
         statusDirty = true

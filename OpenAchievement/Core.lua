@@ -399,7 +399,10 @@ function OA.CarrySolo()
     for id, rec in pairs(m) do
         if type(rec) == "table" and OA.ValidTime(rec.t) and not OA.GetRecord(me, id) then
             local _, newly = OA.MergeRecord(me, id, rec.t, not rec.dated or nil, rec.dated or nil)
-            if newly then n = n + 1 end
+            if newly then
+                n = n + 1
+                OA.MarkUnsent(id) -- the new guild hears of it (quietly: it's a catch-up)
+            end
         end
     end
     return n
@@ -924,6 +927,8 @@ end
 --   H;new                  hello from someone whose saved data is empty (reinstall, new PC)
 --   H;...;d=1              hello from 0.1.4+: answer with a digest, not all your records
 --   G;recs;recruits        my digest (count.checksum of my records, and of my recruits)
+--   S;recs;recruits        0.1.5+: my digest again, a moment after my own hello, so anyone
+--                          whose copy of me is out of date asks for it
 --   R;name;name...         those people's data differs from mine: please send it
 --   M;rec;rec...           my own records
 --   Y;target;rec;rec...    what I know about target, sent back to a "new" hello so its
@@ -1062,18 +1067,17 @@ local function MarkUnsent(id)
         C_Timer.After(1, FlushRecords)
     end
 end
+OA.MarkUnsent = MarkUnsent
 
--- force = my own login: everything I'm in charge of (officers:
--- the whole recruitment log). Otherwise (answering someone's hello) just my own records and
--- recruits, at most once a minute however many people log in.
+-- All my records and recruits, for a hello from a version older than 0.1.4 (no digests),
+-- at most once a minute however many people log in.
 local lastFullSend = -1000
-local function SendMyRecords(force)
-    if not force and GetTime() - lastFullSend < 60 then return end
+local function SendMyRecords()
+    if GetTime() - lastFullSend < 60 then return end
     lastFullSend = GetTime()
     SendRecordsFor(OA.Me(), "M")
-    if OA.SendRecruits then OA.SendRecruits(force) end
+    if OA.SendRecruits then OA.SendRecruits(false) end
 end
-OA.SendMyRecords = SendMyRecords
 
 -------------------------------------------------------------------------------
 -- Digests. Answering every hello with all my records meant that one login in a big guild
@@ -1140,7 +1144,20 @@ local function ScheduleDump()
 end
 
 local wanted, wantDue = {}, -1000
-local function SendWants()
+local SendWants
+-- Ask for someone's data, together with whoever else turns out to differ in the next moment.
+-- The wait is a little random: everyone hears every request, so when several guildmates want
+-- the same person's data, the first to ask speaks for the rest (see handlers.R).
+local function Want(name)
+    wanted[name] = true
+    if GetTime() > wantDue + 1 then
+        local wait = 1.5 + math.random() * 2
+        wantDue = GetTime() + wait
+        C_Timer.After(wait, SendWants)
+    end
+end
+
+function SendWants()
     wantDue = -1000
     local buf = "R"
     for name in pairs(wanted) do
@@ -1223,7 +1240,19 @@ local function SendOldDrops()
     SendDrops(ids)
 end
 
+-- My own digest ("S;recs;recruits"), so guildmates whose copy of me is out of date (they missed
+-- a message) ask for it. Sent a moment after my hello: by then the catch-up unlocks of this
+-- login have gone out, and the digest includes them.
+local SELF_DIGEST_WAIT = 12
+local function SendSelfDigest()
+    local d = OA.Digest(OA.Me())
+    if d then OA.Send("S;" .. d, "NORMAL") end
+end
+
 -- wasEmpty: my saved data had nothing for me at login, so ask the guild for my history.
+-- My records aren't sent at login (0.1.4 sent them all, every login, to everyone): what I
+-- earn goes out as it happens, guildmates who were offline catch up when they log in (their
+-- hello), and anyone who missed something asks after my digest.
 local wasEmpty, restoreAsked = false, nil
 function OA.Sync()
     if wasEmpty then
@@ -1235,7 +1264,8 @@ function OA.Sync()
     end
     helloAt = GetTime()
     SendOldDrops()
-    SendMyRecords(true)
+    if OA.SendRecruits then OA.SendRecruits(true) end -- officers: the whole recruitment log
+    C_Timer.After(SELF_DIGEST_WAIT, SendSelfDigest)
 end
 
 -------------------------------------------------------------------------------
@@ -1326,7 +1356,7 @@ handlers.H = function(sender, parts)
             C_Timer.After(wait, SendDigest)
         end
     else
-        C_Timer.After(2 + math.random() * 8, function() SendMyRecords(false) end) -- older versions
+        C_Timer.After(2 + math.random() * 8, SendMyRecords) -- older versions
     end
     if isNew then
         local gd = OA.GuildData()
@@ -1347,21 +1377,24 @@ handlers.G = function(sender, parts)
     if not helloAt or GetTime() - helloAt > DIGEST_WINDOW then return end
     local theirs = tostring(parts[2]) .. ";" .. tostring(parts[3])
     if #theirs > 48 or theirs == OA.Digest(sender) then return end
-    wanted[sender] = true
-    if GetTime() > wantDue + 1 then
-        wantDue = GetTime() + 1.5
-        C_Timer.After(1.5, SendWants)
-    end
+    Want(sender)
 end
 
+-- A guildmate's own digest, after their login: ask for their data if my copy differs.
+handlers.S = function(sender, parts)
+    local theirs = tostring(parts[2]) .. ";" .. tostring(parts[3])
+    if #theirs > 48 or theirs == OA.Digest(sender) then return end
+    Want(sender)
+end
+
+-- Someone asking for data. Mine: send it. Anyone else's: whoever has it sends it to the whole
+-- guild, so I needn't ask for it too.
 handlers.R = function(sender, parts)
-    local me = OA.Me()
+    local me, mine = OA.Me(), false
     for i = 2, #parts do
-        if parts[i] == me then
-            ScheduleDump()
-            return
-        end
+        if parts[i] == me then mine = true else wanted[parts[i]] = nil end
     end
+    if mine then ScheduleDump() end
 end
 
 handlers.M = function(sender, parts)
@@ -1691,8 +1724,8 @@ local SKILL_PARENT = { [2937] = 171, [2938] = 164, [2940] = 333, [2941] = 202, [
 local function ReadProfessions()
     local byLine, byName = {}, {}
     if GetProfessions and GetProfessionInfo then
-        local list = { GetProfessions() }
-        for i = 1, select("#", GetProfessions()) do
+        local list = (function(...) return { n = select("#", ...), ... } end)(GetProfessions())
+        for i = 1, list.n do
             if list[i] then
                 local ok, name, _, rank, _, _, _, skillLine = pcall(GetProfessionInfo, list[i])
                 rank = ok and tonumber(rank)
