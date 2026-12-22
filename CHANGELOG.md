@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.5 (unreleased)
+## 0.1.5 (2026-12-22)
 - **Characters without a guild earn achievements too.** Everything that isn't about a guild
   (levels, quests, professions, bosses, reputations...) is tracked and unlocked as usual; the
   guild ones (Loyalty days, recruits, guild groups) wait until you join one. On joining, what
